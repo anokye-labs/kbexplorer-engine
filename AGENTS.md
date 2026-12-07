@@ -23,3 +23,18 @@ npm test
 - Target Node `>=20`.
 - Keep browser/DOM access out of the core engine surface.
 - Preserve the package's public entry points (`.`, `./sources`, `./store`).
+
+## Quality bar
+
+Before pushing, every gate must pass:
+
+```bash
+npm run lint
+npm run typecheck
+npm run coverage
+npm run build
+```
+
+- Coverage floors enforced in CI (`vitest.config.ts`): 85% statements, 72% branches, 82% functions, 88% lines. `src/safe-markdown.ts`, `src/orchestrator.ts`, and `src/store/config.ts` are pinned at 100% across all four metrics.
+- Never lower a threshold, raise it when coverage rises, and do not add coverage-ignore comments.
+- Write tests first for behavior changes.
