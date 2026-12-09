@@ -41,8 +41,10 @@
   },
   "scripts": {
     "build": "tsup",
+    "lint": "oxlint --deny-warnings src/ tests/",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "coverage": "vitest run --coverage",
     "prepare": "npm run build",
     "prepack": "npm run build"
   },
@@ -59,7 +61,9 @@
     "@types/node": "^24.0.0",
     "@types/sanitize-html": "^2.16.1",
     "@types/sql.js": "^1.4.11",
+    "@vitest/coverage-v8": "4.1.9",
     "jsdom": "^26.0.0",
+    "oxlint": "^1.96.0",
     "tsup": "^8.5.0",
     "typescript": "^5.7.2",
     "vitest": "^4.1.9"
