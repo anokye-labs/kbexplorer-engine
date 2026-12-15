@@ -23,6 +23,6 @@
     "@anokye-labs/kbexplorer-core": "*"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   }
 }

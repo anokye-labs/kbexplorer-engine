@@ -20,7 +20,7 @@ npm test
 
 ## Compatibility
 
-- Target Node `>=20`.
+- Target Node `>=22.12`.
 - Keep browser/DOM access out of the core engine surface.
 - Preserve the package's public entry points (`.`, `./sources`, `./store`).
 
