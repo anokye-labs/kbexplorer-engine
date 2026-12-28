@@ -49,6 +49,23 @@ export interface FileSystemSourceOptions {
    */
   ignore?: string[];
   /**
+   * Explicit repo-relative, POSIX file tree, used instead of walking disk.
+   * Entries are used as supplied (including order); `ignore` does not apply.
+   * Paths must not be absolute or contain empty, `.` or `..` segments.
+   */
+  tree?: GHTreeItem[];
+  /**
+   * Read a repo-relative file instead of disk, returning `null` if absent.
+   * This also handles nodemap, config and theme reads. A missing file required
+   * by the tree rejects loading; optional reads treat errors as missing.
+   */
+  readFile?: (path: string) => Promise<string | null>;
+  /**
+   * List immediate entries for a nodemap directory instead of reading disk.
+   * Entry paths are repo-relative; optional `size` values are preserved.
+   */
+  listDir?: (dir: string) => Promise<GHTreeItem[]>;
+  /**
    * Whether the walked file tree is exposed as `RepoData.tree` (which the
    * unified loader turns into structural file/dir/repo-root nodes via
    * `FilesProvider`). Defaults to `true` (byte-identical to prior behavior).
@@ -87,6 +104,9 @@ export class FileSystemSource implements RepoSource {
   private readonly contentModelPath: string;
   private readonly ignore: Set<string>;
   private readonly includeFileTree: boolean;
+  private readonly suppliedTree: GHTreeItem[] | undefined;
+  private readonly readFileOverride: FileSystemSourceOptions['readFile'];
+  private readonly listDirOverride: FileSystemSourceOptions['listDir'];
 
   private cache: Promise<RepoData> | null = null;
 
@@ -97,6 +117,9 @@ export class FileSystemSource implements RepoSource {
     this.contentModelPath = options.contentModelPath ?? 'content-model';
     this.ignore = new Set([...ALWAYS_IGNORE, ...(options.ignore ?? [])]);
     this.includeFileTree = options.includeFileTree ?? true;
+    this.suppliedTree = options.tree?.map(item => ({ ...item }));
+    this.readFileOverride = options.readFile;
+    this.listDirOverride = options.listDir;
   }
 
   async getRepoData(): Promise<RepoData> {
@@ -105,7 +128,14 @@ export class FileSystemSource implements RepoSource {
   }
 
   private async readRepoData(): Promise<RepoData> {
-    const files = await this.walk();
+    const files = this.suppliedTree ?? await this.walk();
+    if (this.suppliedTree) {
+      for (const { path } of files) {
+        if (isAbsolute(path) || path.includes('\\') || path.split('/').some(part => !part || part === '.' || part === '..')) {
+          throw new Error(`Invalid tree path: ${path}`);
+        }
+      }
+    }
     const paths = files.map(f => f.path);
 
     const tree: GHTreeItem[] = this.includeFileTree
@@ -173,8 +203,7 @@ export class FileSystemSource implements RepoSource {
     let nodemapFiles: Record<string, string> | undefined;
     let nodemapDirs: Record<string, GHTreeItem[]> | undefined;
     if (nodemapRaw !== null) {
-      // Nodemap glob/directory expansion always walks the full local tree
-      // (`files`), independent of `includeFileTree` (which only controls
+      // Nodemap glob expansion uses `files` independent of `includeFileTree` (which only controls
       // whether `RepoData.tree` itself is exposed to the loader).
       const collected = await collectNodemapData(
         nodemapRaw,
@@ -213,14 +242,19 @@ export class FileSystemSource implements RepoSource {
   }
 
   /** Read one repo-relative file as UTF-8. */
-  private read(repoRelative: string): Promise<string> {
-    return readFile(join(this.rootDir, repoRelative), 'utf8');
+  private async read(repoRelative: string): Promise<string> {
+    if (!this.readFileOverride) return readFile(join(this.rootDir, repoRelative), 'utf8');
+    const content = await this.readFileOverride(repoRelative);
+    if (content === null) throw new Error(`Unable to read file: ${repoRelative}`);
+    return content;
   }
 
   /** Read one repo-relative file as UTF-8, returning `null` when missing/unreadable. */
   private async readSafe(repoRelative: string): Promise<string | null> {
     try {
-      return await readFile(join(this.rootDir, repoRelative), 'utf8');
+      return this.readFileOverride
+        ? await this.readFileOverride(repoRelative)
+        : await readFile(join(this.rootDir, repoRelative), 'utf8');
     } catch {
       return null;
     }
@@ -272,11 +306,7 @@ export class FileSystemSource implements RepoSource {
     const rel = relative(this.rootDir, abs);
     if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null;
 
-    try {
-      return await readFile(abs, 'utf8');
-    } catch {
-      return null;
-    }
+    return this.readSafe(rel.split(sep).join('/'));
   }
 
   /**
@@ -285,6 +315,7 @@ export class FileSystemSource implements RepoSource {
    * files. Mirrors the old generator's `listDir`.
    */
   private async listNodemapDir(dirPath: string): Promise<GHTreeItem[]> {
+    if (this.listDirOverride) return this.listDirOverride(dirPath);
     const abs = join(this.rootDir, dirPath);
     let entries;
     try {
