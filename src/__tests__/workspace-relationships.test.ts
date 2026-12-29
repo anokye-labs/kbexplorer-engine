@@ -87,6 +87,16 @@ describe('workspace-nested graph relationships', () => {
     ]);
   });
 
+  it('handles long path-like input and punctuation without suffix references', () => {
+    const node = parseMarkdownFile('content/page.md', [
+      'src/'.repeat(20_000),
+      'Uses packages/template-atlas/src/App.tsx.',
+      'Uses packages/template-atlas/src/components without a file extension.',
+    ].join('\n'));
+    expect(node.connections.filter(c => c.type === 'references').map(c => c.to))
+      .toEqual(['file-packages/template-atlas/src/App.tsx']);
+  });
+
   it('caps deeper files at the requested depth and honors exclusions', () => {
     const tree = fixture('packages/template-atlas/').tree;
     const nodes = treeToNodes(tree, 'template', undefined, { maxDirectoryDepth: 3 });
