@@ -657,7 +657,14 @@ export class GitHubApiSource implements RepoSource {
         return null;
       }
 
-      return { root, files: sourceFiles };
+      const listedYamlPaths = paths
+        .map(path => path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path)
+        .filter(path => /\.ya?ml$/i.test(path) && sourceFiles[path] === undefined);
+      return {
+        root,
+        files: sourceFiles,
+        ...(listedYamlPaths.length > 0 ? { listedYamlPaths: [...new Set(listedYamlPaths)] } : {}),
+      };
     } catch (error) {
       console.warn(`[github-api-source] Failed to fetch structured content from ${root}:`, error);
       return null;

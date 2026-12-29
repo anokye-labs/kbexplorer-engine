@@ -36,7 +36,10 @@ export function registerProviders(
   data: RepoData,
   options: RegisterProvidersOptions = {},
 ): void {
-  registerProvidersWithWithheldPaths(registry, data, options, collectWithheldPaths(data));
+  registerProvidersWithWithheldPaths(registry, data, options, collectWithheldPaths(data, {
+    ...(options.toLogicalPath ? { toLogical: options.toLogicalPath } : {}),
+    ...(options.toPhysicalPath ? { toPhysical: options.toPhysicalPath } : {}),
+  }));
 }
 
 type RegisterProvidersOptions = {
@@ -270,7 +273,9 @@ async function loadFromSource(
 
   const mapping = planPathMapping(options?.pathMappings, data.pathMappingTree ?? data.tree);
   const transforms = mapping ? [...DEFAULT_TRANSFORMS, mapping.transform] : DEFAULT_TRANSFORMS;
-  const withheldPaths = collectWithheldPaths(data);
+  const withheldPaths = collectWithheldPaths(data, mapping
+    ? { toLogical: mapping.toLogical, toPhysical: mapping.toPhysical }
+    : {});
   const transformContext = {
     readme: isWithheldPath('README.md', withheldPaths) ? null : data.readme,
     ...(mapping ? { toPhysicalPath: mapping.toPhysical } : {}),

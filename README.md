@@ -126,6 +126,10 @@ const graph = await loadKnowledgeBase(config, { source, pathMappings });
 The positional form takes it in the fourth (`options`) argument. Omitting it, or
 passing `[]`, changes nothing.
 
+When building a manifest for mapped paths, pass the same `pathMappings` in
+`buildManifest(source, { pathMappings })` so mapped files are discovered and
+access-checked before publication.
+
 - Ids, titles, directory containment, `urn:file:` identities and file
   references use logical paths. Authored references in either spelling resolve
   to the same node.

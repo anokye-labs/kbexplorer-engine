@@ -2,6 +2,12 @@ import { isLabelWithheld } from './access';
 import { isMarkdownDocument, readDocumentAccessLabel } from './parser';
 import type { ContentModelSource } from './content-model';
 import { readContentModelConventions } from './content-model/schema-reader';
+import yaml from 'yaml';
+
+export interface WithheldPathOptions {
+  toPhysical?: (path: string) => string;
+  toLogical?: (path: string) => string;
+}
 
 /** Normalize equivalent repository-relative POSIX spellings without resolving above the root. */
 export function normalizeRepoPath(path: string): string {
@@ -20,6 +26,7 @@ export function normalizeRepoPath(path: string): string {
 
 export function collectWithheldPaths(data: {
   authoredContent: Record<string, string>;
+  nodemapRaw?: string | null;
   nodemapFiles?: Record<string, string>;
   structuralFiles: Record<string, string>;
   readme: string | null;
@@ -28,10 +35,42 @@ export function collectWithheldPaths(data: {
   withheldPaths?: string[];
   themeFilePath?: string;
   themeFileRaw?: string | null;
-}): Set<string> {
-  const withheld = new Set(
-    [...(data.unavailableNodemapPaths ?? []), ...(data.withheldPaths ?? [])].map(normalizeRepoPath),
-  );
+}, options: WithheldPathOptions = {}): Set<string> {
+  const aliases = (path: string): string[] => {
+    const normalized = normalizeRepoPath(path);
+    const aliases = new Set([normalized]);
+    if (options.toLogical) aliases.add(normalizeRepoPath(options.toLogical(normalized)));
+    if (options.toPhysical) aliases.add(normalizeRepoPath(options.toPhysical(normalized)));
+    if (options.toLogical && options.toPhysical) {
+      const logical = normalizeRepoPath(options.toLogical(normalized));
+      aliases.add(normalizeRepoPath(options.toPhysical(logical)));
+    }
+    return [...aliases];
+  };
+  const withheld = new Set<string>();
+  for (const path of [...(data.unavailableNodemapPaths ?? []), ...(data.withheldPaths ?? [])]) {
+    for (const alias of aliases(path)) withheld.add(alias);
+  }
+
+  const mergePaths = new Set<string>();
+  if (data.nodemapRaw) {
+    try {
+      const map = yaml.parse(data.nodemapRaw) as {
+        nodes?: Array<{ file?: unknown; files?: unknown } | null>;
+      } | null;
+      for (const entry of map?.nodes ?? []) {
+        if (!entry || typeof entry !== 'object') continue;
+        if (entry.file) continue;
+        if (!Array.isArray(entry.files)) continue;
+        for (const path of entry.files) {
+          if (typeof path !== 'string') continue;
+          for (const alias of aliases(path)) mergePaths.add(alias);
+        }
+      }
+    } catch {
+      // An unreadable nodemap cannot establish merge-aware paths.
+    }
+  }
   const inspectedContent = new Map<string, Set<string>>();
   const addWithheldFiles = (
     files: Record<string, string> | undefined,
@@ -42,6 +81,7 @@ export function collectWithheldPaths(data: {
     for (const [path, raw] of Object.entries(files)) {
       const fullPath = normalizeRepoPath(prefix ? `${prefix}/${path}` : path);
       if (!isMarkdownInput(fullPath)) continue;
+      const canonicalAliases = aliases(fullPath);
       let pathContent = inspectedContent.get(fullPath);
       if (!pathContent) {
         pathContent = new Set();
@@ -49,15 +89,19 @@ export function collectWithheldPaths(data: {
       }
       if (pathContent.has(raw)) continue;
       pathContent.add(raw);
-      if (isLabelWithheld(readDocumentAccessLabel(fullPath, raw))) withheld.add(fullPath);
+      if (isLabelWithheld(readDocumentAccessLabel(fullPath, raw))) {
+        for (const alias of canonicalAliases) withheld.add(alias);
+      }
     }
   };
 
   // AuthoredProvider parses every authoredContent entry as Markdown, regardless
   // of its extension, so its access labels must also be inventoried unconditionally.
   addWithheldFiles(data.authoredContent, '', () => true);
-  addWithheldFiles(data.nodemapFiles ?? {}, '', () => true);
-  addWithheldFiles(data.structuralFiles);
+  addWithheldFiles(data.nodemapFiles, '', path =>
+    isMarkdownDocument(path) || aliases(path).some(alias => mergePaths.has(alias)));
+  addWithheldFiles(data.structuralFiles, '', path =>
+    isMarkdownDocument(path) || isMarkdownDocument(options.toLogical?.(path) ?? path));
   if (data.readme !== null) addWithheldFiles({ 'README.md': data.readme });
   if (data.themeFilePath && typeof data.themeFileRaw === 'string') {
     addWithheldFiles({ [data.themeFilePath]: data.themeFileRaw });
@@ -69,7 +113,7 @@ export function collectWithheldPaths(data: {
     const companionPaths = new Set<string>();
     for (const { companionExt } of Object.values(readContentModelConventions(source).kinds)) {
       if (!companionExt) continue;
-      for (const path of Object.keys(source.files)) {
+      for (const path of [...Object.keys(source.files), ...(source.listedYamlPaths ?? [])]) {
         const companion = path.replace(/\.ya?ml$/i, companionExt);
         if (companion !== path) companionPaths.add(normalizeRepoPath(`${source.root}/${companion}`));
       }

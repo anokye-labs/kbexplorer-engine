@@ -68,10 +68,14 @@ export class AuthoredProvider implements GraphProvider {
       // readable here or its text would bypass the access gate.
       const withheld = collectWithheldPaths({
         authoredContent: this.authoredContent,
+        nodemapRaw: this.nodemapRaw,
         structuralFiles: {},
         readme: null,
         contentModel: null,
         ...(this.nodemapFiles !== undefined ? { nodemapFiles: this.nodemapFiles } : {}),
+      }, {
+        ...(this.toPhysicalPath ? { toPhysical: this.toPhysicalPath } : {}),
+        ...(this.displayPath ? { toLogical: this.displayPath } : {}),
       });
       for (const path of this.knownWithheldPaths ?? []) withheld.add(normalizeRepoPath(path));
       const filesByCanonicalPath = new Map(

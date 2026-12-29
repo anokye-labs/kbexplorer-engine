@@ -193,4 +193,11 @@ export interface ContentModelSource {
   root: string;
   /** path (relative to `root`) → raw file content. */
   files: Record<string, string>;
+  /**
+   * YAML paths listed by the source but not fetched, relative to `root`.
+   * Successfully fetched YAML paths already appear in `files`. This inventory
+   * survives manifest snapshots so access checks can distinguish an
+   * unavailable listed file from a missing sibling.
+   */
+  listedYamlPaths?: string[];
 }

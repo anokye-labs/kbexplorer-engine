@@ -55,9 +55,15 @@ import {
 } from '../withheld';
 import type { RepoData, RepoPullRequest, RepoSource } from './repo-data';
 import type { RepoManifest } from './repo-manifest';
+import type { PathMapping } from '../path-mapping';
+import { planPathMapping } from '../path-mapping';
+import { isLabelWithheld } from '../access';
+import { isMarkdownDocument, readDocumentAccessLabel } from '../parser';
 
 /** Options for fields `RepoData` cannot uniformly supply (see module docs). */
 export interface BuildManifestOptions {
+  /** Physical → logical mappings to forward to the source for mapped repository data. */
+  pathMappings?: PathMapping[];
   /** Raw (pre-parse) `config.yaml` text to embed, or `null`/omitted when there is none. */
   configRaw?: string | null;
   /**
@@ -83,8 +89,20 @@ export interface BuildManifestOptions {
  * Remove withheld documents, and every listing of their paths, from the bundle.
  * Names that other files mention, such as a link or a nodemap title, stay.
  */
-function omitWithheldDocuments(data: RepoData): RepoData {
-  const withheld = collectWithheldPaths(data);
+function omitWithheldDocuments(data: RepoData, pathMappings: PathMapping[] = []): RepoData {
+  const mapping = planPathMapping(pathMappings, data.pathMappingTree ?? data.tree);
+  const withheld = collectWithheldPaths(data, mapping
+    ? { toLogical: mapping.toLogical, toPhysical: mapping.toPhysical }
+    : {});
+  for (const [path, raw] of Object.entries(data.structuralFiles)) {
+    if (!isMarkdownDocument(path) && !isMarkdownDocument(mapping?.toLogical(path) ?? path) &&
+        isLabelWithheld(readDocumentAccessLabel(path, raw))) {
+      withheld.add(normalizeRepoPath(path));
+      if (mapping) {
+        withheld.add(normalizeRepoPath(mapping.toLogical(path)));
+      }
+    }
+  }
   if (withheld.size === 0) return data;
 
   // Count only. Documents with an unrecognized label are named by
@@ -168,10 +186,12 @@ export async function buildManifest(
   source: RepoSource,
   options: BuildManifestOptions = {},
 ): Promise<RepoManifest> {
-  const sourceData = await source.getRepoData();
+  const sourceData = options.pathMappings
+    ? await source.getRepoData({ pathMappings: options.pathMappings })
+    : await source.getRepoData();
   const data = options.includeWithheld
     ? omitUnavailableNodemapPaths(sourceData)
-    : omitWithheldDocuments(sourceData);
+    : omitWithheldDocuments(sourceData, options.pathMappings);
 
   const manifest: RepoManifest = {
     configRaw: options.configRaw ?? null,
@@ -202,7 +222,9 @@ export async function buildManifest(
   if (options.includeWithheld && data.withheldPaths?.length) manifest.withheldPaths = data.withheldPaths;
 
   if (options.augmentFrom) {
-    const live = await options.augmentFrom.getRepoData();
+    const live = options.pathMappings
+      ? await options.augmentFrom.getRepoData({ pathMappings: options.pathMappings })
+      : await options.augmentFrom.getRepoData();
     manifest.issues = live.issues;
     manifest.pullRequests = live.pullRequests.map(toManifestPullRequest);
     manifest.commits = live.commits;
