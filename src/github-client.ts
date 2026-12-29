@@ -138,23 +138,72 @@ export async function fetchFile(source: SourceConfig, path: string, env?: Engine
   return decoded;
 }
 
+/**
+ * The recursive tree, plus whether it is known to list every path: GitHub
+ * truncates very large repositories.
+ */
+export async function fetchRecursiveTree(
+  source: SourceConfig,
+  env?: EngineEnv,
+  cache?: CacheStore,
+): Promise<{ items: GHTreeItem[]; complete: boolean }> {
+  const branch = source.branch ?? 'main';
+  const key = `tree:${source.owner}/${source.repo}:`;
+  const completeKey = `tree-complete:${source.owner}/${source.repo}`;
+  const hit = cache?.get<GHTreeItem[]>(key);
+  if (hit !== undefined) return { items: hit, complete: cache?.get<boolean>(completeKey) === true };
+
+  const { data } = await ghFetch<{ tree: GHTreeItem[]; truncated?: boolean }>(
+    `/repos/${source.owner}/${source.repo}/git/trees/${branch}?recursive=1`,
+    env,
+  );
+
+  const complete = data.truncated === false;
+  cache?.set(key, data.tree);
+  cache?.set(completeKey, complete);
+  return { items: data.tree, complete };
+}
+
 /** List all files in a directory (recursive via Git Trees API). */
 export async function fetchTree(source: SourceConfig, path?: string, env?: EngineEnv, cache?: CacheStore): Promise<GHTreeItem[]> {
-  const branch = source.branch ?? 'main';
   const key = `tree:${source.owner}/${source.repo}:${path ?? ''}`;
   const hit = cache?.get<GHTreeItem[]>(key);
   if (hit !== undefined) return hit;
 
+  if (!path) return (await fetchRecursiveTree(source, env, cache)).items;
+
+  const branch = source.branch ?? 'main';
   const { data } = await ghFetch<{ tree: GHTreeItem[] }>(
     `/repos/${source.owner}/${source.repo}/git/trees/${branch}?recursive=1`,
     env,
   );
 
-  const items = path
-    ? data.tree.filter(item => item.path.startsWith(path + '/'))
-    : data.tree;
+  const items = data.tree.filter(item => item.path.startsWith(path + '/'));
   cache?.set(key, items);
   return items;
+}
+
+/** Fetch every page of an issue-like list endpoint. */
+async function fetchAllIssuePages(
+  source: SourceConfig,
+  endpoint: 'issues' | 'pulls',
+  env?: EngineEnv,
+): Promise<GHIssue[]> {
+  const all: GHIssue[] = [];
+  let page = 1;
+  const perPage = 100;
+
+  while (true) {
+    const { data } = await ghFetch<GHIssue[]>(
+      `/repos/${source.owner}/${source.repo}/${endpoint}?state=all&per_page=${perPage}&page=${page}`,
+      env,
+    );
+    all.push(...data);
+    if (data.length < perPage) break;
+    page++;
+  }
+
+  return all;
 }
 
 /** Fetch issues (not PRs) from the repo. */
@@ -163,24 +212,11 @@ export async function fetchIssues(source: SourceConfig, env?: EngineEnv, cache?:
   const hit = cache?.get<GHIssue[]>(key);
   if (hit !== undefined) return hit;
 
-  const allIssues: GHIssue[] = [];
-  let page = 1;
-  const perPage = 100;
+  // Filter out PRs (GitHub API includes PRs in issues endpoint)
+  const issues = (await fetchAllIssuePages(source, 'issues', env)).filter(i => !i.pull_request);
 
-  while (true) {
-    const { data } = await ghFetch<GHIssue[]>(
-      `/repos/${source.owner}/${source.repo}/issues?state=all&per_page=${perPage}&page=${page}`,
-      env,
-    );
-    // Filter out PRs (GitHub API includes PRs in issues endpoint)
-    const issues = data.filter(i => !i.pull_request);
-    allIssues.push(...issues);
-    if (data.length < perPage) break;
-    page++;
-  }
-
-  cache?.set(key, allIssues);
-  return allIssues;
+  cache?.set(key, issues);
+  return issues;
 }
 
 /** Fetch pull requests from the repo. */
@@ -189,22 +225,45 @@ export async function fetchPullRequests(source: SourceConfig, env?: EngineEnv, c
   const hit = cache?.get<GHIssue[]>(key);
   if (hit !== undefined) return hit;
 
-  const allPRs: GHIssue[] = [];
-  let page = 1;
-  const perPage = 100;
-
-  while (true) {
-    const { data } = await ghFetch<GHIssue[]>(
-      `/repos/${source.owner}/${source.repo}/pulls?state=all&per_page=${perPage}&page=${page}`,
-      env,
-    );
-    allPRs.push(...data);
-    if (data.length < perPage) break;
-    page++;
-  }
+  const allPRs = await fetchAllIssuePages(source, 'pulls', env);
 
   cache?.set(key, allPRs);
   return allPRs;
+}
+
+/**
+ * Fetch issues and pull requests, reading both from the Issues listing so PRs
+ * are not downloaded twice (`/pulls` payloads are far larger). `/pulls` is
+ * still asked when that listing fails or contains no PRs. A list that cannot be
+ * fetched is empty.
+ */
+export async function fetchIssuesAndPullRequests(
+  source: SourceConfig,
+  env?: EngineEnv,
+  cache?: CacheStore,
+): Promise<{ issues: GHIssue[]; pullRequests: GHIssue[] }> {
+  const issuesKey = `issues:${source.owner}/${source.repo}`;
+  const prsKey = `prs:${source.owner}/${source.repo}`;
+  let issues = cache?.get<GHIssue[]>(issuesKey);
+  let pullRequests = cache?.get<GHIssue[]>(prsKey);
+
+  if (issues === undefined && pullRequests === undefined) {
+    const listed = await fetchAllIssuePages(source, 'issues', env).catch(() => null);
+    issues = listed?.filter(i => !i.pull_request) ?? [];
+    if (listed) {
+      cache?.set(issuesKey, issues);
+      const prs = listed.filter(i => i.pull_request);
+      if (prs.length > 0) {
+        pullRequests = prs;
+        cache?.set(prsKey, prs);
+      }
+    }
+  }
+
+  return {
+    issues: issues ?? await fetchIssues(source, env, cache).catch(() => []),
+    pullRequests: pullRequests ?? await fetchPullRequests(source, env, cache).catch(() => []),
+  };
 }
 
 /** Fetch recent commits from the repo. */

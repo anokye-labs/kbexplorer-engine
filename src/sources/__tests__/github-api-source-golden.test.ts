@@ -174,7 +174,107 @@ describe('GitHubApiSource — parity with FileSystemSource for engine#23 fields'
     expect(Object.keys(data.contentModel?.files ?? {})).toEqual(['entities/thing.yaml', 'schema.yaml']);
   });
 
-  it('requests pulls, tree and the structured node map without waiting for issues', async () => {
+  const listed = (number: number, extra: Record<string, unknown> = {}) => ({
+    number, title: `#${number}`, body: null, state: 'open', labels: [], html_url: `https://x/${number}`,
+    created_at: '2024-01-01T00:00:00Z', updated_at: '2024-01-01T00:00:00Z', ...extra,
+  });
+
+  function serveLists(issues: unknown[] | 'fail', pulls: unknown[]) {
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string) => {
+      const response = respond(url);
+      if (url.includes('/issues?')) return issues === 'fail' ? mockFetchNotFound() : mockFetchSuccess(issues);
+      if (url.includes('/pulls?')) return mockFetchSuccess(pulls);
+      return response;
+    });
+  }
+
+  const listUrls = () => requestedUrls.filter(u => /\/(issues|pulls)\?/.test(u));
+
+  it('takes issues and pull requests from one issues listing, paginated', async () => {
+    const page = Array.from({ length: 100 }, (_, i) => listed(i + 2, { pull_request: {} }));
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string) => {
+      const response = respond(url);
+      if (!url.includes('/issues?')) return response;
+      return mockFetchSuccess(url.endsWith('&page=1') ? page : [listed(1)]);
+    });
+
+    const data = await new GitHubApiSource(source, 'standard').getRepoData();
+
+    expect(data.issues.map(i => i.number)).toEqual([1]);
+    expect(data.pullRequests).toHaveLength(100);
+    expect(data.pullRequests[0]).toMatchObject({ number: 2, body: '' });
+    expect(listUrls()).toHaveLength(2);
+    expect(listUrls().every(u => u.includes('/issues?'))).toBe(true);
+  });
+
+  it('asks /pulls when the issues listing contains no pull requests', async () => {
+    serveLists([listed(1)], [listed(2)]);
+
+    const data = await new GitHubApiSource(source, 'standard').getRepoData();
+
+    expect(data.issues.map(i => i.number)).toEqual([1]);
+    expect(data.pullRequests.map(p => p.number)).toEqual([2]);
+  });
+
+  it('still loads pull requests when the issues listing fails', async () => {
+    serveLists('fail', [listed(2)]);
+
+    const data = await new GitHubApiSource(source, 'standard').getRepoData();
+
+    expect(data.issues).toEqual([]);
+    expect(data.pullRequests.map(p => p.number)).toEqual([2]);
+    expect(listUrls()).toHaveLength(2);
+  });
+
+  it('keeps the summary preset free of pull requests', async () => {
+    serveLists([listed(1), listed(2, { pull_request: {} })], [listed(3)]);
+
+    const data = await new GitHubApiSource(source, 'summary').getRepoData();
+
+    expect(data.issues.map(i => i.number)).toEqual([1]);
+    expect(data.pullRequests).toEqual([]);
+    expect(listUrls()).toHaveLength(1);
+  });
+
+  it('reuses both cached lists without another request', async () => {
+    serveLists([listed(1), listed(2, { pull_request: {} })], []);
+    const entries = new Map<string, unknown>();
+    const cache = {
+      get: <T>(key: string) => entries.get(key) as T | undefined,
+      set: <T>(key: string, value: T) => { entries.set(key, value); },
+    };
+    await new GitHubApiSource(source, 'standard', undefined, cache).getRepoData();
+    requestedUrls.length = 0;
+
+    const data = await new GitHubApiSource(source, 'standard', undefined, cache).getRepoData();
+
+    expect(data.pullRequests.map(p => p.number)).toEqual([2]);
+    expect(listUrls()).toEqual([]);
+  });
+
+  it('requests the lists without waiting for the config', async () => {
+    const respond = fetchMock.getMockImplementation()!;
+    let releaseConfig = () => {};
+    const gate = new Promise<void>(resolve => { releaseConfig = resolve; });
+    fetchMock.mockImplementation((url: string) =>
+      url.includes('/config.yaml') ? gate.then(() => respond(url)) : respond(url));
+
+    const load = new GitHubApiSource(source, 'standard').getRepoData();
+    try {
+      await vi.waitFor(() => {
+        for (const path of ['/issues?', '/git/trees/', '/releases?', '/branches?', '/README.md']) {
+          expect(requestedUrls.some(u => u.includes(path))).toBe(true);
+        }
+      });
+    } finally {
+      releaseConfig();
+      await load;
+    }
+  });
+
+  it('requests the tree and structural files without waiting for issues', async () => {
     const respond = fetchMock.getMockImplementation()!;
     let releaseIssues = () => {};
     const gate = new Promise<void>(resolve => { releaseIssues = resolve; });
@@ -184,7 +284,7 @@ describe('GitHubApiSource — parity with FileSystemSource for engine#23 fields'
     const load = new GitHubApiSource(source, 'standard').getRepoData();
     try {
       await vi.waitFor(() => {
-        for (const path of ['/pulls?', '/git/trees/', '/structured-node-map.yaml', '/.github/CODEOWNERS']) {
+        for (const path of ['/git/trees/', '/.github/CODEOWNERS']) {
           expect(requestedUrls.some(u => u.includes(path))).toBe(true);
         }
       });
@@ -210,6 +310,40 @@ describe('GitHubApiSource — parity with FileSystemSource for engine#23 fields'
     expect(data.tree).toEqual([]);
     expect(Object.keys(data.authoredContent)).toEqual(['content/alpha.md', 'content/beta.md']);
     expect(data.contentModel).not.toBeNull();
+  });
+
+  it.each([
+    ['skips the structured node map absent from a complete tree', false, [], null],
+    ['probes for the structured node map when the tree is truncated', true, ['.yaml', '.yml'], null],
+  ])('%s', async (_name, truncated, probes, expected) => {
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string) => {
+      const response = respond(url);
+      return url.includes('/git/trees/') ? mockFetchSuccess({ ...treeFixture, truncated }) : response;
+    });
+
+    const data = await new GitHubApiSource(source, 'standard').getRepoData();
+
+    expect(data.structuredNodeMapRaw).toBe(expected);
+    expect(requestedUrls.filter(u => u.includes('/structured-node-map')).map(u => /\.ya?ml/.exec(u)![0])).toEqual(probes);
+  });
+
+  it('fetches only the structured node map file that the tree lists', async () => {
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string) => {
+      const response = respond(url);
+      if (url.includes('/git/trees/')) {
+        return mockFetchSuccess({ truncated: false, tree: [...treeFixture.tree, { path: 'structured-node-map.yml', type: 'blob' }] });
+      }
+      return url.includes('/structured-node-map.yml')
+        ? mockFetchSuccess({ content: base64('nodes: []'), encoding: 'base64' })
+        : response;
+    });
+
+    const data = await new GitHubApiSource(source, 'standard').getRepoData();
+
+    expect(data.structuredNodeMapRaw).toBe('nodes: []');
+    expect(requestedUrls.filter(u => u.includes('/structured-node-map'))).toEqual([expect.stringContaining('.yml?')]);
   });
 
   it('requests commits capped at 50 (bumped from the old 30)', async () => {
