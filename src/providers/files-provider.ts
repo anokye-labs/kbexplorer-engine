@@ -23,6 +23,7 @@ export class FilesProvider implements GraphProvider {
     repoName: string,
     excludePaths?: string[],
     private readonly options: FileTreeOptions = {},
+    private readonly toPhysicalPath?: (path: string) => string,
   ) {
     this.treeItems = treeItems;
     this.repoName = repoName;
@@ -34,6 +35,9 @@ export class FilesProvider implements GraphProvider {
 
     for (const node of nodes) {
       node.provider = 'files';
+      if (node.source.type === 'file' && this.toPhysicalPath) {
+        node.source = { ...node.source, path: this.toPhysicalPath(node.source.path) };
+      }
       if (!node.identity) {
         const identity = assignIdentity(node);
         if (identity !== undefined) node.identity = identity;

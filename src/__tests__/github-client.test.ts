@@ -139,6 +139,55 @@ describe('fetchTree', () => {
     expect(items).toHaveLength(expected.length);
     expect(items.every((i: { path: string }) => i.path.startsWith('src/'))).toBe(true);
   });
+
+  it('encodes branch names in tree requests', async () => {
+    fetchMock.mockImplementation(() => mockFetchSuccess({ tree: [], truncated: false }));
+    const branchSource = { ...source, branch: 'fix/#12' };
+
+    await github.fetchRecursiveTree(branchSource);
+    await github.fetchTree(branchSource, 'src');
+
+    for (const [url] of fetchMock.mock.calls) {
+      expect(url).toContain('/git/trees/fix/%2312?recursive=1');
+    }
+  });
+
+  it('isolates cached file contents and commits by branch', async () => {
+    const cache = new MemoryCacheStore();
+    const feature = { ...source, branch: 'feature' };
+    fetchMock.mockImplementation((url: string) => {
+      const branch = url.includes('feature') ? 'feature' : 'main';
+      return mockFetchSuccess(url.includes('/commits?') ? [{ sha: branch }] : { content: btoa(branch), encoding: 'base64' });
+    });
+
+    for (const [branchSource, branch] of [[source, 'main'], [feature, 'feature'], [source, 'main']] as const) {
+      expect(await github.fetchFile(branchSource, 'README.md', undefined, cache)).toBe(branch);
+      expect(await github.fetchCommits(branchSource, 30, undefined, cache)).toEqual([{ sha: branch }]);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('isolates recursive trees, completeness, and filtered trees by branch', async () => {
+    const cache = new MemoryCacheStore();
+    const feature = { ...source, branch: 'feature' };
+    const mainTree = [{ path: 'src/main.ts', type: 'blob' }];
+    const featureTree = [{ path: 'src/feature.ts', type: 'blob' }];
+    fetchMock.mockImplementation((url: string) => mockFetchSuccess(
+      url.includes('/trees/feature?')
+        ? { tree: featureTree, truncated: true }
+        : { tree: mainTree, truncated: false },
+    ));
+
+    expect(await github.fetchRecursiveTree(source, undefined, cache)).toEqual({ items: mainTree, complete: true });
+    expect(await github.fetchRecursiveTree(feature, undefined, cache)).toEqual({ items: featureTree, complete: false });
+    expect(await github.fetchTree(feature, undefined, undefined, cache)).toEqual(featureTree);
+    expect(await github.fetchTree({ owner: source.owner, repo: source.repo }, undefined, undefined, cache)).toEqual(mainTree);
+    expect(await github.fetchTree(source, 'src', undefined, cache)).toEqual(mainTree);
+    expect(await github.fetchTree(feature, 'src', undefined, cache)).toEqual(featureTree);
+    expect(await github.fetchTree(feature, 'src', undefined, cache)).toEqual(featureTree);
+    expect(await github.fetchRecursiveTree(source, undefined, cache)).toEqual({ items: mainTree, complete: true });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
 });
 
 describe('fetchIssues', () => {
@@ -187,6 +236,15 @@ describe('fetchCommits', () => {
     expect(commits[0]).toHaveProperty('commit');
     expect(commits[0]!.commit).toHaveProperty('message');
   });
+
+  it('encodes the branch query value', async () => {
+    const branch = 'feature/topic&mode=private';
+    await github.fetchCommits({ ...source, branch });
+
+    const requestUrl = new URL(fetchMock.mock.calls[0]![0] as string);
+    expect(requestUrl.searchParams.get('sha')).toBe(branch);
+    expect(requestUrl.searchParams.has('mode')).toBe(false);
+  });
 });
 
 describe('fetchFile', () => {
@@ -194,6 +252,43 @@ describe('fetchFile', () => {
     const content = await github.fetchFile(source, 'README.md');
     expect(content).toContain('# kbexplorer');
     expect(content).toContain('Interactive Knowledge Base Explorer');
+  });
+
+  it('encodes each contents path segment and the ref as data', async () => {
+    const branch = 'feature/topic & more';
+    await github.fetchFile(
+      { ...source, branch },
+      'docs/100% ready/guide#.md',
+    );
+
+    const requestUrl = new URL(fetchMock.mock.calls[0]![0] as string);
+    expect(requestUrl.pathname).toBe(
+      '/repos/anokye-labs/kbexplorer-template/contents/docs/100%25%20ready/guide%23.md',
+    );
+    expect(requestUrl.searchParams.get('ref')).toBe(branch);
+  });
+
+  it('encodes literal percent bytes that are not valid UTF-8 as filename data', async () => {
+    await github.fetchFile(source, 'docs/100%effort.md');
+    const requestUrl = new URL(fetchMock.mock.calls[0]![0] as string);
+    expect(requestUrl.pathname).toBe(
+      '/repos/anokye-labs/kbexplorer-template/contents/docs/100%25effort.md',
+    );
+  });
+
+  it.each([
+    '..',
+    'docs/../secret.md',
+    'docs/%2e%2E/secret.md',
+    'docs/%252e%252e/secret.md',
+    'docs/%ff%2fsecret.md',
+    'docs/%2f..%2fsecret.md',
+    'docs\\..\\secret.md',
+    'docs/%5c..%5csecret.md',
+    'docs//secret.md',
+  ])('rejects unsafe repository path %s before fetching', async path => {
+    await expect(github.fetchFile(source, path)).rejects.toThrow(RangeError);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

@@ -152,7 +152,10 @@ export class AuthoredRichMarkdownProvider implements GraphProvider {
 
   private authoredContent: Record<string, string>;
 
-  constructor(authoredContent: Record<string, string>) {
+  constructor(
+    authoredContent: Record<string, string>,
+    private readonly displayPath?: (path: string) => string,
+  ) {
     this.authoredContent = authoredContent;
   }
 
@@ -163,9 +166,10 @@ export class AuthoredRichMarkdownProvider implements GraphProvider {
     for (const [path, raw] of Object.entries(this.authoredContent)) {
       if (!isRichAuthoredMarkdown(raw)) continue;
       try {
+        const logicalPath = this.displayPath?.(path) ?? path;
         const fragment = ingestRichMarkdown({
           content: raw,
-          path,
+          path: logicalPath,
           cluster: 'docs',
           providerId: PROVIDER_ID,
         });
@@ -178,6 +182,12 @@ export class AuthoredRichMarkdownProvider implements GraphProvider {
         const adapted: KBNode[] = [];
         for (const ingested of fragment.nodes) {
           const node = adaptIngestedNode(ingested);
+          if (node.source.type === 'authored') {
+            node.source = { ...node.source, file: path };
+          } else if (node.source.type === 'file') {
+            node.source = { ...node.source, path };
+          }
+          if (node.sourceFile) node.sourceFile = { ...node.sourceFile, path };
           idRemap.set(ingested.id, node.id);
           adapted.push(node);
         }

@@ -79,11 +79,49 @@ describe('graph store fingerprints', () => {
     expect(after).toEqual(before);
   });
 
+  it('invalidates every provider only when path mappings are given', async () => {
+    const key = (providerId: string, mappings?: Array<{ from: string; to: string }>) =>
+      buildProviderResultCacheKey(source, config, data, providerId, undefined, undefined, mappings);
+    const mappings = [{ from: 'a/src', to: 'src' }, { from: 'a/public', to: 'public' }];
+    for (const providerId of ['files', 'authored', 'work']) {
+      expect(await key(providerId, [])).toEqual(await key(providerId));
+      expect((await key(providerId, mappings)).contentHash).not.toEqual((await key(providerId)).contentHash);
+      expect(await key(providerId, [...mappings].reverse())).toEqual(await key(providerId, mappings));
+    }
+  });
+
   it('is stable for unchanged provider inputs', async () => {
     const first = await buildProviderResultCacheKey(source, config, data, 'files');
     const second = await buildProviderResultCacheKey(source, config, data, 'files');
 
     expect(second).toEqual(first);
+  });
+
+  it('includes file inventory in authored fingerprints only for mapped loads', async () => {
+    const changedTree = {
+      ...data,
+      tree: [...data.tree, { path: 'scripts/build.ts', mode: '100644', type: 'blob' as const, sha: 'b', url: '' }],
+    };
+    const key = (repoData: RepoData, mappings?: Array<{ from: string; to: string }>) =>
+      buildProviderResultCacheKey(source, config, repoData, 'authored', undefined, undefined, mappings);
+    const mappings = [{ from: 'packages/app/src', to: 'src' }];
+
+    expect(await key(changedTree)).toEqual(await key(data));
+    expect((await key(changedTree, mappings)).contentHash).not.toEqual((await key(data, mappings)).contentHash);
+  });
+
+  it('includes hidden mapping inventory in the mapped authored fingerprint', async () => {
+    const before: RepoData = { ...data, tree: [], pathMappingTree: [] };
+    const after: RepoData = {
+      ...before,
+      pathMappingTree: [{ path: 'scripts/build.ts', type: 'blob' }],
+    };
+    const mappings = [{ from: 'packages/app/src', to: 'src' }];
+    const key = (repoData: RepoData, selectedMappings?: typeof mappings) =>
+      buildProviderResultCacheKey(source, config, repoData, 'authored', undefined, undefined, selectedMappings);
+
+    expect(await key(after)).toEqual(await key(before));
+    expect((await key(after, mappings)).contentHash).not.toEqual((await key(before, mappings)).contentHash);
   });
 
   it('scopes source changes to the provider data slice', async () => {

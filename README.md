@@ -138,6 +138,46 @@ full same-input visual comparison required by
 [556](https://github.com/anokye-labs/kbexplorer-template/issues/556). Engine tests
 alone do **not** demonstrate behavioral or visual parity of the Template site.
 
+### Relocated projects
+
+`pathMappings` keeps graph identity stable when a project moves inside its
+repository. Each entry maps a physical file or directory prefix to the logical
+path the graph should know it by:
+
+```ts
+const pathMappings = [
+  { from: 'packages/app/src', to: 'src' },
+  { from: 'packages/app/canvas.html', to: 'canvas.html' },
+];
+const graph = await loadKnowledgeBase(config, { source, pathMappings });
+```
+
+The positional form takes it in the fourth (`options`) argument. Omitting it, or
+passing `[]`, changes nothing.
+
+- Ids, titles, directory containment, `urn:file:` identities and file
+  references use logical paths. Authored references in either spelling resolve
+  to the same node.
+- `source.path`, `source.ref` and `sourceFile.path` stay physical, so reading
+  and editing use real files. Authored text is not rewritten.
+- `FileSystemSource` matches authored Markdown against `contentPath` using
+  either the physical or logical path, including in root-scan mode.
+- Parent-relative Markdown links and path mentions first resolve from the
+  logical document path; if that does not identify a file, an existing target
+  relative to the physical document path is used. Structural files
+  relocated under `.github/` are discovered using their logical paths.
+- Nodemap `glob` and `exclude` patterns match either spelling. `imports`
+  connections resolve from the logical file location first, then the physical one.
+- `toLogicalPath(path, pathMappings)` returns the logical path; prefix it with
+  `file-` when looking up a file node id.
+- File-tree entry order is preserved as supplied by the source.
+- The longest matching `from` wins. Entries are relative paths without `.` or
+  `..` segments, `from` and `to` values are unique, and no `from` may contain or
+  sit inside any `to`; otherwise loading throws a `RangeError`.
+- Loading throws if two files map to one logical path, or a file maps onto a
+  directory. Keep build output that copies a logical file under a mapped prefix
+  out of the scanned tree; `.gitignore` is not consulted by `FileSystemSource`.
+
 ### Browser loading
 
 For GitHub loading, import the dedicated browser entry when bundling for a browser:
