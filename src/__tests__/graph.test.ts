@@ -115,6 +115,34 @@ describe('buildGraph', () => {
       expect(edgesOf([from(to), makeNode('target', { identity: to, access: { classification: 'restricted' } })])).toEqual([]);
       warn.mockRestore();
     });
+
+    const restricted = { classification: 'restricted' } as const;
+
+    it.each([
+      ['identity', 'secret', 'kg://target', 'kg://target', undefined],
+      ['id', 'kg://target', undefined, 'kg://target', undefined],
+      ['id behind an authority', 'docs/target', undefined, 'kg://docs/target', { authority: 'docs' }],
+    ])('does not redirect a link away from the %s of a withheld node', (_name, id, owned, to, identity) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const nodes = [
+        from(to),
+        makeNode(id, { ...(owned ? { identity: owned } : {}), access: restricted }),
+        makeNode('target', { identity: 'urn:content:target' }),
+      ];
+      expect(buildGraph(nodes, clusters, identity).edges.every(e => e.source === 'inferred')).toBe(true);
+      expect(nodes[0]!.connections[0]!.to).toBe(to);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`"a" links to "${to}"`));
+      warn.mockRestore();
+    });
+
+    it('links to the visible owner of an identity shared with a withheld node', () => {
+      const nodes = [
+        from('kg://shared'),
+        makeNode('secret', { identity: 'kg://shared', access: restricted }),
+        makeNode('target', { identity: 'kg://shared' }),
+      ];
+      expect(edgesOf(nodes)).toEqual(['a>target']);
+    });
   });
 
   it('stamps the resolved layer onto each node', () => {

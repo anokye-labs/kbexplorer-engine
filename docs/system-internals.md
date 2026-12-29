@@ -161,7 +161,9 @@ computes up to 12 related nodes per node. A connection may
 name its target by address, such as `kg://target`, or by an exact canonical
 identity, such as `urn:content:target`. The engine, not the provider,
 resolves it: first by node id, then by `identity`, then by the address without
-its scheme and the authorities set in `config.identity`. Missing connection
+its scheme and the authorities set in `config.identity`. A withheld node keeps
+its id and identity: a connection to one is dropped rather than falling back to
+another node, unless a visible node shares that identity. Missing connection
 targets do not become edges; an address that names no node is logged with its
 source, web and file URLs excepted. Cross-provider id collisions warn; nodes remain in the array
 while the id lookup used for edge resolution is last-wins. Cluster extraction
