@@ -32,8 +32,9 @@ import {
 import type { KBConfig, SourceConfig } from '@anokye-labs/kbexplorer-core';
 import {
   fetchIssues,
-  fetchPullRequests,
+  fetchIssuesAndPullRequests,
   fetchTree,
+  fetchRecursiveTree,
   fetchFile,
   fetchFiles,
   fetchCommits,
@@ -102,9 +103,16 @@ const MAX_STRUCTURAL_FILE_SIZE = 256 * 1024;
  * Mirrors `readStructuredNodeMap()` in `scripts/generate-manifest.js`, which
  * accepts both extensions for local manifest generation — remote mode must
  * not silently drop a repo's structured node map just because it uses `.yml`.
+ * `tree`, when complete, rules out names without a request.
  */
-async function fetchStructuredNodeMap(source: SourceConfig, env?: EngineEnv, cache?: CacheStore): Promise<string | null> {
+async function fetchStructuredNodeMap(
+  source: SourceConfig,
+  tree: GHTreeItem[] | null,
+  env?: EngineEnv,
+  cache?: CacheStore,
+): Promise<string | null> {
   for (const name of ['structured-node-map.yaml', 'structured-node-map.yml']) {
+    if (tree && !tree.some(item => item.path === name)) continue;
     try {
       return await fetchFile(source, name, env, cache);
     } catch {
@@ -410,22 +418,31 @@ export class GitHubApiSource implements RepoSource {
     const preset = this.preset;
     const env = this.env;
     const cache = this.cache;
-    const config = await loadConfig(source, env, cache);
+    const configPromise = loadConfig(source, env, cache);
 
-    const themeFilePromise = config.theme?.themesFile
+    const themeFilePromise = configPromise.then(config => config.theme?.themesFile
       ? fetchFile(source, config.theme.themesFile, env, cache).catch(() => null)
-      : Promise.resolve<string | null>(null);
+      : null);
 
     const nodemapRawPromise = fetchNodemapRaw(source, env, cache);
     const readmePromise = fetchFile(source, 'README.md', env, cache).catch(() => null);
 
+    // The tree does not depend on the config, so request it right away.
+    const treePromise = preset === 'summary'
+      ? Promise.resolve(null)
+      : fetchRecursiveTree(source, env, cache).catch(() => null);
+
+    const listsPromise = preset === 'summary'
+      ? fetchIssues(source, env, cache)
+        .catch(() => [] as GHIssue[])
+        .then(issues => ({ issues, pullRequests: [] as GHIssue[] }))
+      : fetchIssuesAndPullRequests(source, env, cache);
+
     const [
-      issues, pullRequests, readme, releases, themeFileRaw, branches, repoMetadata, nodemapRaw, commits, repoFiles,
+      config, { issues, pullRequests }, readme, releases, themeFileRaw, branches, repoMetadata, nodemapRaw, commits, repoFiles,
     ] = await Promise.all([
-      fetchIssues(source, env, cache).catch(() => [] as GHIssue[]),
-      preset === 'summary'
-        ? Promise.resolve<GHIssue[]>([])
-        : fetchPullRequests(source, env, cache).catch(() => [] as GHIssue[]),
+      configPromise,
+      listsPromise,
       readmePromise,
       fetchReleases(source, 30, env, cache).catch(() => [] as GHRelease[]),
       themeFilePromise,
@@ -435,7 +452,7 @@ export class GitHubApiSource implements RepoSource {
       preset === 'full'
         ? fetchCommits(source, 50, env, cache).catch(() => [] as GHCommit[])
         : Promise.resolve<GHCommit[]>([]),
-      this.fetchRepoFiles(config, nodemapRawPromise, readmePromise),
+      configPromise.then(config => this.fetchRepoFiles(config, treePromise, nodemapRawPromise, readmePromise)),
     ]);
 
     return {
@@ -450,6 +467,7 @@ export class GitHubApiSource implements RepoSource {
    */
   private async fetchRepoFiles(
     config: KBConfig,
+    treePromise: Promise<{ items: GHTreeItem[]; complete: boolean } | null>,
     nodemapRawPromise: Promise<string | null>,
     readmePromise: Promise<string | null>,
   ): Promise<RepoFiles> {
@@ -470,7 +488,8 @@ export class GitHubApiSource implements RepoSource {
     let unreadableListedPaths: string[] = [];
 
     if (preset === 'standard' || preset === 'full') {
-      const fullTree = await fetchTree(source, undefined, env, cache).catch(() => null);
+      const recursive = await treePromise;
+      const fullTree = recursive?.items ?? null;
       tree = fullTree ?? [];
       // Every subtree is a slice of the same recursive response; only ask
       // GitHub again if that request failed.
@@ -511,7 +530,7 @@ export class GitHubApiSource implements RepoSource {
             structuralFiles[path] = content;
           }
         }
-        structuredNodeMapRaw = await fetchStructuredNodeMap(source, env, cache);
+        structuredNodeMapRaw = await fetchStructuredNodeMap(source, recursive?.complete ? tree : null, env, cache);
       } catch {
         // `.github` may not exist — safe no-op.
       }
