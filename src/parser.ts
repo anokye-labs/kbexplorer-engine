@@ -151,8 +151,8 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
   }
 
   // Extract file path references: src/path/file.ts, scripts/file.js, etc.
-  for (const m of content.matchAll(/(?:src|scripts|content|public)\/[\w./-]+\.\w+/g)) {
-    const filePath = m[0];
+  for (const m of content.matchAll(/(?<![\w@./:-])(?:\.\/)?((?:[\w@.-]+\/)*(?:src|scripts|content|public)\/[\w./-]+\.\w+)/g)) {
+    const filePath = m[1]!;
     const fileNodeId = `file-${filePath}`;
     if (connectedTo.has(fileNodeId)) continue;
     connections.push({ to: fileNodeId, type: 'references', description: `References ${filePath}`, source: 'inferred' });
@@ -492,8 +492,19 @@ function slugify(title: string, idx: number): string {
 const KEY_EXTENSIONS = new Set(['.ts', '.tsx', '.md', '.json', '.yaml', '.yml', '.css']);
 const SKIP_FILES = new Set(['package-lock.json', '.gitignore', '.eslintrc.json']);
 
+export interface FileTreeOptions {
+  /** Repository-relative directory depth. Defaults to the legacy two-level grouping. */
+  maxDirectoryDepth?: number;
+}
+
 /** Build nodes from the file tree: repo root + directories + key files. */
-export function treeToNodes(tree: GHTreeItem[], repoName: string, excludePaths?: string[]): KBNode[] {
+export function treeToNodes(
+  tree: GHTreeItem[], repoName: string, excludePaths?: string[], options: FileTreeOptions = {},
+): KBNode[] {
+  const maxDepth = options.maxDirectoryDepth ?? 2;
+  if (!Number.isSafeInteger(maxDepth) || maxDepth < 1) {
+    throw new RangeError('maxDirectoryDepth must be a positive safe integer');
+  }
   const nodes: KBNode[] = [];
   const dirs = new Map<string, GHTreeItem[]>();
   const excludeSet = new Set(excludePaths ?? []);
@@ -505,8 +516,15 @@ export function treeToNodes(tree: GHTreeItem[], repoName: string, excludePaths?:
     if (excludeSet.has(parts[0]!)) continue; // skip authored content dirs
     if (item.type === 'tree') continue;
 
-    const dirPath = parts.length > 1 ? parts.slice(0, Math.min(2, parts.length - 1)).join('/') : '';
+    const dirPath = parts.slice(0, Math.min(maxDepth, parts.length - 1)).join('/');
     if (dirPath) {
+      // Deeper grouping also emits real ancestors so containment has no dangling parents.
+      if (maxDepth > 2) {
+        for (let depth = 1; depth < dirPath.split('/').length; depth++) {
+          const ancestor = parts.slice(0, depth).join('/');
+          if (!dirs.has(ancestor)) dirs.set(ancestor, []);
+        }
+      }
       if (!dirs.has(dirPath)) dirs.set(dirPath, []);
       dirs.get(dirPath)!.push(item);
     }
@@ -535,7 +553,7 @@ export function treeToNodes(tree: GHTreeItem[], repoName: string, excludePaths?:
   // Directory nodes — top-level are children of repo-root
   for (const [dirPath, files] of dirs) {
     const depth = dirPath.split('/').length;
-    const parentId = depth === 1 ? 'repo-root' : `dir-${dirPath.split('/')[0]}`;
+    const parentId = depth === 1 ? 'repo-root' : `dir-${dirPath.slice(0, dirPath.lastIndexOf('/'))}`;
     const fileList = files.slice(0, 15).map(f => `- \`${f.path}\``).join('\n');
     const content = `## ${dirPath}/\n\n${files.length} files\n\n${fileList}`;
     const html = renderSafeMarkdown(content);
@@ -567,12 +585,8 @@ export function treeToNodes(tree: GHTreeItem[], repoName: string, excludePaths?:
     if (!KEY_EXTENSIONS.has(ext)) continue;
     if (item.path === 'README.md') continue;
 
-    // Find parent dir (up to 2 levels)
-    const parentDir = parts.length > 2
-      ? `dir-${parts[0]}/${parts[1]}`
-      : parts.length > 1
-      ? `dir-${parts[0]}`
-      : 'repo-root';
+    const dirPath = parts.slice(0, Math.min(maxDepth, parts.length - 1)).join('/');
+    const parentDir = dirPath ? `dir-${dirPath}` : 'repo-root';
 
     nodes.push({
       id: `file-${item.path}`,

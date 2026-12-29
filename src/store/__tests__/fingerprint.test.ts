@@ -49,6 +49,26 @@ const data: RepoData = {
 };
 
 describe('graph store fingerprints', () => {
+  it('keys file grouping options without invalidating unrelated providers', async () => {
+    for (const providerId of ['files', 'provider-pipeline']) {
+      const before = await buildProviderResultCacheKey(source, config, data, providerId);
+      const explicitDefault = await buildProviderResultCacheKey(source, config, data, providerId, undefined, {
+        maxDirectoryDepth: 2,
+      });
+      const after = await buildProviderResultCacheKey(source, config, data, providerId, undefined, {
+        maxDirectoryDepth: 4,
+      });
+      expect(explicitDefault).toEqual(before);
+      expect(after.contentHash.digest).not.toBe(before.contentHash.digest);
+      expect(after.variant).toContain('template-graph-derivation-v4');
+    }
+    const before = await buildProviderResultCacheKey(source, config, data, 'work');
+    const after = await buildProviderResultCacheKey(source, config, data, 'work', undefined, {
+      maxDirectoryDepth: 4,
+    });
+    expect(after).toEqual(before);
+  });
+
   it('is stable for unchanged provider inputs', async () => {
     const first = await buildProviderResultCacheKey(source, config, data, 'files');
     const second = await buildProviderResultCacheKey(source, config, data, 'files');

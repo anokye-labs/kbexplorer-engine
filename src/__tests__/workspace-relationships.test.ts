@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildGraph, DEFAULT_CONFIG, loadKnowledgeBase, parseMarkdownFile, treeToNodes,
+} from '../index';
+import type { GHTreeItem } from '../github-types';
+import type { RepoData, RepoSource } from '../sources/repo-data';
+
+const paths = ['src/App.tsx', 'src/components/Card.tsx', 'public/config.json', 'public/assets/theme.css'];
+
+function fixture(prefix: string): RepoData {
+  const tree: GHTreeItem[] = paths.map(path => ({
+    path: `${prefix}${path}`, type: 'blob', mode: '', sha: '', url: '',
+  }));
+  return {
+    repo: 'template', tree,
+    authoredContent: {
+      'content/architecture.md': `---
+id: architecture
+---
+${paths.map(path => `Uses \`${prefix}${path}\`.`).join('\n')}
+Uses \`${prefix}src/App.tsx\` again.`,
+    },
+    nodemapRaw: null, listFiles: async () => [], issues: [], pullRequests: [],
+    commits: [], branches: [], repoMetadata: null, releases: [],
+    structuralFiles: {}, structuredNodeMapRaw: null, contentModel: null, readme: null,
+  };
+}
+
+describe('workspace-nested graph relationships', () => {
+  it('reproduces the legacy grouping loss without changing the default', () => {
+    const root = treeToNodes(fixture('').tree, 'template');
+    const nested = treeToNodes(fixture('packages/template-atlas/').tree, 'template');
+    expect(root.filter(n => n.id.startsWith('dir-')).map(n => n.id)).toEqual([
+      'dir-src', 'dir-src/components', 'dir-public', 'dir-public/assets',
+    ]);
+    expect(nested.filter(n => n.id.startsWith('dir-')).map(n => n.id)).toEqual([
+      'dir-packages/template-atlas',
+    ]);
+  });
+
+  it.each(['', 'packages/template-atlas/', 'packages/@scope/template-atlas/'])('retains authored references and containment for %s', async prefix => {
+    const data = fixture(prefix);
+    const source = { getRepoData: async () => data } as RepoSource;
+    const options = prefix ? { fileTree: { maxDirectoryDepth: prefix.split('/').length + 1 } } : {};
+    const { graph } = await loadKnowledgeBase(source, DEFAULT_CONFIG, undefined, options);
+    const scriptingGraph = await loadKnowledgeBase(DEFAULT_CONFIG, { source, ...options });
+    expect(scriptingGraph).toEqual(graph);
+
+    for (const path of paths) {
+      const fullPath = `${prefix}${path}`;
+      const parent = fullPath.slice(0, fullPath.lastIndexOf('/'));
+      expect(graph.nodes.find(n => n.id === `file-${fullPath}`)).toMatchObject({
+        parent: `dir-${parent}`, identity: `urn:file:${fullPath}`,
+        source: { type: 'file', path: fullPath },
+      });
+      expect(graph.edges).toContainEqual(expect.objectContaining({
+        from: 'architecture', to: `file-${fullPath}`, type: 'references',
+      }));
+      expect(graph.edges).toContainEqual(expect.objectContaining({
+        from: `dir-${parent}`, to: `file-${fullPath}`, type: 'contains',
+      }));
+    }
+    expect(graph.edges.filter(e => e.from === 'architecture' && e.type === 'references')).toHaveLength(4);
+    if (prefix) {
+      expect(graph.edges).toContainEqual(expect.objectContaining({
+        from: `dir-${prefix}src`, to: `dir-${prefix}src/components`,
+        type: 'contains',
+      }));
+      expect(graph.nodes.some(n => n.id === 'file-src/App.tsx')).toBe(false);
+      expect(graph.nodes.some(n => n.id === 'dir-src')).toBe(false);
+    }
+    for (const node of graph.nodes.filter(n => n.provider === 'files' && n.parent)) {
+      expect(graph.nodes.some(parent => parent.id === node.parent)).toBe(true);
+    }
+  });
+
+  it('extracts full workspace paths without suffix matches or duplicate references', () => {
+    const node = parseMarkdownFile('content/page.md', [
+      '`packages/template-atlas/src/App.tsx`',
+      '`packages/template-atlas/src/App.tsx`',
+      '`src/App.tsx`', '`scripts/build.js`', '`content/page.md`', '`public/config.json`',
+      '`./src/App.tsx`', 'https://example.test/src/Remote.tsx',
+    ].join('\n'));
+    expect(node.connections.filter(c => c.type === 'references').map(c => c.to)).toEqual([
+      'file-packages/template-atlas/src/App.tsx', 'file-src/App.tsx',
+      'file-scripts/build.js', 'file-content/page.md', 'file-public/config.json',
+    ]);
+  });
+
+  it('caps deeper files at the requested depth and honors exclusions', () => {
+    const tree = fixture('packages/template-atlas/').tree;
+    const nodes = treeToNodes(tree, 'template', undefined, { maxDirectoryDepth: 3 });
+    expect(nodes.find(n => n.id === 'file-packages/template-atlas/src/components/Card.tsx')?.parent)
+      .toBe('dir-packages/template-atlas/src');
+    expect(nodes.some(n => n.id === 'dir-packages/template-atlas/src/components')).toBe(false);
+    expect(treeToNodes(tree, 'template', ['packages'], { maxDirectoryDepth: 4 }).map(n => n.id))
+      .toEqual(['repo-root']);
+    const shallow = treeToNodes(tree, 'template', undefined, { maxDirectoryDepth: 1 });
+    expect(shallow.find(n => n.id === 'file-packages/template-atlas/src/App.tsx')?.parent)
+      .toBe('dir-packages');
+  });
+
+  it.each([0, -1, 1.5, NaN, Infinity])('rejects invalid directory depth %s', maxDirectoryDepth => {
+    expect(() => treeToNodes([], 'template', undefined, { maxDirectoryDepth }))
+      .toThrow('maxDirectoryDepth must be a positive safe integer');
+  });
+
+  it('does not invent targets for stale authored references', () => {
+    const data = fixture('packages/template-atlas/');
+    const node = parseMarkdownFile('content/page.md', 'Uses `src/App.tsx`.');
+    const graph = buildGraph([node, ...treeToNodes(data.tree, data.repo)], []);
+    expect(graph.edges.some(e => e.from === node.id && e.type === 'references')).toBe(false);
+  });
+});

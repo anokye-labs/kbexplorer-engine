@@ -45,6 +45,59 @@ const { graph: g, config: c } = await loadKnowledgeBase(new GitHubApiSource(conf
 The two forms differ only in ergonomics and return shape; the positional form
 is fully preserved.
 
+### Workspace-nested file relationships
+
+File IDs and identities always use real repository-relative paths (for example
+`file-packages/template-atlas/src/App.tsx` and
+`urn:file:packages/template-atlas/src/App.tsx`). Authored prose and inline-code
+references now retain the full workspace prefix rather than extracting only
+`src/App.tsx`. Root-level references continue to work; stale root paths are
+**not** automatically redirected to a workspace or resolved by basename.
+
+Directory grouping defaults to the existing two-level behavior. To retain the
+equivalent `src/`, `src/components/`, `public/`, and `public/assets/` groups
+after relocation beneath `packages/template-atlas/`, opt into four levels:
+
+```ts
+const options = { fileTree: { maxDirectoryDepth: 4 } };
+const { graph } = await loadKnowledgeBase(source, config, undefined, options);
+// Config-first equivalent:
+const g = await loadKnowledgeBase(config, { source, ...options });
+```
+
+`maxDirectoryDepth` must be a positive safe integer. Deeper grouping emits real
+ancestor directories and immediate-parent containment; files deeper than the
+limit attach to the deepest emitted group. It is also available through
+`registerProviders(registry, data, options)`,
+`new FilesProvider(tree, repo, excludePaths, options.fileTree)`, and
+`treeToNodes(tree, repo, excludePaths, options.fileTree)`. Existing calls need no
+migration. SQLite provider caches include the grouping option and use derivation
+version `template-graph-derivation-v4` to invalidate pre-fix results.
+
+**Template integration / release status (#63):** this change is unreleased;
+the current package version is `0.1.1`. The planned release required for
+Template is `@anokye-labs/kbexplorer-engine@0.1.2`: after merge, bump the package
+and lockfile version, tag `v0.1.2`, and run the npm publish workflow. Publication
+is not performed by this change. Template PR
+[620](https://github.com/anokye-labs/kbexplorer-template/pull/620) must then update
+its Engine dependency and lockfile (or replace its Engine SHA pin with the
+release), enable the option in each graph-loading adapter, update authored
+references and explicit connection targets to actual relocated paths, and
+regenerate its host manifest/content from the repository root. Do not fabricate
+old `src/` or `public/` tree entries or copy Engine extraction logic.
+
+The focused Engine fixtures independently reproduce the two-level directory
+loss and suffix-only reference extraction, then assert four authored-to-file
+reference edges and containment for equivalent root/workspace layouts. They
+do not establish the reported Template totals of 16 directories / 22 references.
+Template must independently compare base and migrated graphs with matching
+augmentation settings, normalize only the known relocation when comparing
+paths, and inspect directory nodes, containment, and authored-reference edges
+(not just total counts). Then rerun graph validation, build, unit/E2E and the
+full same-input visual comparison required by
+[556](https://github.com/anokye-labs/kbexplorer-template/issues/556). Engine tests
+alone do **not** demonstrate behavioral or visual parity of the Template site.
+
 ## Query API
 
 Pure, runtime-agnostic helpers over a computed `KBGraph`:
