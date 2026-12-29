@@ -163,7 +163,7 @@ export async function fetchFile(source: SourceConfig, path: string, env?: Engine
   const owner = encodeRepositorySegment(source.owner, 'repository owner');
   const repo = encodeRepositorySegment(source.repo, 'repository name');
   const encodedPath = encodeRepositoryPath(path);
-  const key = `file:${source.owner}/${source.repo}:${path}`;
+  const key = `file:${source.owner}/${source.repo}:${branch}:${path}`;
   const hit = cache?.get<string>(key);
   if (hit !== undefined) return hit;
 
@@ -309,11 +309,11 @@ export async function fetchIssuesAndPullRequests(
 
 /** Fetch recent commits from the repo. */
 export async function fetchCommits(source: SourceConfig, count = 30, env?: EngineEnv, cache?: CacheStore): Promise<GHCommit[]> {
-  const key = `commits:${source.owner}/${source.repo}`;
+  const branch = source.branch ?? 'main';
+  const key = `commits:${source.owner}/${source.repo}:${branch}`;
   const hit = cache?.get<GHCommit[]>(key);
   if (hit !== undefined) return hit;
 
-  const branch = source.branch ?? 'main';
   const { data } = await ghFetch<GHCommit[]>(
     `/repos/${source.owner}/${source.repo}/commits?sha=${encodeURIComponent(branch)}&per_page=${count}`,
     env,

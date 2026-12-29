@@ -140,6 +140,21 @@ describe('fetchTree', () => {
     expect(items.every((i: { path: string }) => i.path.startsWith('src/'))).toBe(true);
   });
 
+  it('isolates cached file contents and commits by branch', async () => {
+    const cache = new MemoryCacheStore();
+    const feature = { ...source, branch: 'feature' };
+    fetchMock.mockImplementation((url: string) => {
+      const branch = url.includes('feature') ? 'feature' : 'main';
+      return mockFetchSuccess(url.includes('/commits?') ? [{ sha: branch }] : { content: btoa(branch), encoding: 'base64' });
+    });
+
+    for (const [branchSource, branch] of [[source, 'main'], [feature, 'feature'], [source, 'main']] as const) {
+      expect(await github.fetchFile(branchSource, 'README.md', undefined, cache)).toBe(branch);
+      expect(await github.fetchCommits(branchSource, 30, undefined, cache)).toEqual([{ sha: branch }]);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
   it('isolates recursive trees, completeness, and filtered trees by branch', async () => {
     const cache = new MemoryCacheStore();
     const feature = { ...source, branch: 'feature' };
