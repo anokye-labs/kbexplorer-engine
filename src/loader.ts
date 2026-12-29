@@ -156,7 +156,7 @@ export async function loadKnowledgeBase(
   // Config-first: arg1 is the config, arg2 is the scripting options bag.
   const config = arg1;
   const options = (arg2 as LoadKnowledgeBaseOptions | undefined) ?? {};
-  const source = options.source ?? (await defaultSourceFor(config));
+  const source = options.source ?? (await defaultSourceFor(config, options.env));
 
   const positionalOptions: PositionalOptions = {};
   if (options.importBaseUrl !== undefined) positionalOptions.importBaseUrl = options.importBaseUrl;
@@ -176,9 +176,9 @@ function isRepoSource(value: RepoSource | KBConfig): value is RepoSource {
  * {@link GitHubApiSource} over `config.source`. Imported lazily so scripts that
  * always pass their own `options.source` never pull the GitHub client path in.
  */
-async function defaultSourceFor(config: KBConfig): Promise<RepoSource> {
+async function defaultSourceFor(config: KBConfig, env?: EngineEnv): Promise<RepoSource> {
   const { GitHubApiSource } = await import('./sources/github-api-source');
-  return new GitHubApiSource(config.source);
+  return new GitHubApiSource(config.source, undefined, env);
 }
 
 /**
