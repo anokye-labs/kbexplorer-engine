@@ -90,6 +90,7 @@ describe('workspace-nested graph relationships', () => {
   it('handles long path-like input and punctuation without suffix references', () => {
     const node = parseMarkdownFile('content/page.md', [
       'src/'.repeat(20_000),
+      `src/${'.'.repeat(20_000)}`,
       'Uses packages/template-atlas/src/App.tsx.',
       'Uses packages/template-atlas/src/components without a file extension.',
     ].join('\n'));
