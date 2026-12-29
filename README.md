@@ -149,6 +149,19 @@ passing `[]`, changes nothing.
   directory. Keep build output that copies a logical file under a mapped prefix
   out of the scanned tree; `.gitignore` is not consulted by `FileSystemSource`.
 
+For a generated manifest whose tree includes the manifest file itself, opt in
+to excluding that exact physical file from the manifest's file tree:
+
+```ts
+const source = new ManifestSource(manifest, config, {
+  excludeTreeFiles: ['src/generated/repo-manifest.json'],
+});
+```
+
+Only listed blobs and their newly empty ancestor directories are removed from
+the tree before mapping. Other manifest data is unchanged, and collisions
+among remaining paths still fail. The original manifest is not modified.
+
 ### Browser loading
 
 For GitHub loading, import the dedicated browser entry when bundling for a browser:

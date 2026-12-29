@@ -10,6 +10,7 @@
  * subpath.
  */
 export { ManifestSource } from './sources/manifest-source';
+export type { ManifestSourceOptions } from './sources/manifest-source';
 export { GitHubApiSource } from './sources/github-api-source';
 export type { ResolutionPreset } from './sources/github-api-source';
 
