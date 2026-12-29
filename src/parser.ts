@@ -558,7 +558,7 @@ export interface FileTreeOptions {
 
 function assertGroupingRoots(roots: string[]): void {
   for (const root of roots) {
-    if (root.includes('\\') || root.split('/').some(part => part === '' || part.startsWith('.'))) {
+    if (root.includes('\\') || root.split('/').some(part => part === '' || part === '.' || part === '..')) {
       throw new RangeError(`groupingRoots entries must be repository-relative directories: "${root}"`);
     }
   }

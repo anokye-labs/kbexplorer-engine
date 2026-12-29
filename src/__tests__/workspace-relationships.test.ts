@@ -305,7 +305,24 @@ describe('workspace-nested graph relationships', () => {
     expect(nodes.find(node => node.id === 'dir-tools/deep')?.parent).toBe('dir-tools');
   });
 
-  it.each(['', '/src', 'src/', 'a//b', './src', '../src', 'a\\b'])(
+  it.each(['packages/.app', 'packages/...', '.hidden'])(
+    'accepts a dot-prefixed grouping root %s without changing hidden top-level filtering', root => {
+      const path = `${root}/src/components/Card.tsx`;
+      const tree = [{ path, type: 'blob' as const, mode: '', sha: '', url: '' }];
+      const nodes = treeToNodes(tree, 'template', undefined, { groupingRoots: [root] });
+      if (root.startsWith('.')) {
+        expect(nodes.map(node => node.id)).toEqual(['repo-root']);
+      } else {
+        const graph = buildGraph(nodes, []);
+        expect(nodes.find(node => node.id === `file-${path}`)?.parent).toBe(`dir-${root}/src/components`);
+        expect(graph.edges).toContainEqual(expect.objectContaining({
+          from: `dir-${root}/src`, to: `dir-${root}/src/components`, type: 'contains',
+        }));
+      }
+    },
+  );
+
+  it.each(['', '/src', 'src/', 'a//b', './src', '../src', 'a/./b', 'a/../b', 'a\\b'])(
     'rejects invalid grouping root %j', root => {
       expect(() => treeToNodes([], 'template', undefined, { groupingRoots: [root] }))
         .toThrow('groupingRoots entries must be repository-relative directories');
