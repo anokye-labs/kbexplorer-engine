@@ -51,10 +51,12 @@ is fully preserved.
 
 File IDs and identities always use real repository-relative paths (for example
 `file-packages/template-atlas/src/App.tsx` and
-`urn:file:packages/template-atlas/src/App.tsx`). Authored prose and inline-code
-references now retain the full workspace prefix rather than extracting only
-`src/App.tsx`. Root-level references continue to work; stale root paths are
-**not** automatically redirected to a workspace or resolved by basename.
+`urn:file:packages/template-atlas/src/App.tsx`). Plain authored Markdown prose
+and inline-code references retain the full workspace prefix rather than
+extracting only `src/App.tsx`. Root-level references continue to work; stale
+root paths are **not** automatically redirected to a workspace or resolved by
+basename. Documents opting into `display: rich-markdown` use a separate
+provider and do not get this inferred path-reference behavior.
 
 Directory grouping defaults to the existing two-level behavior. To retain the
 equivalent `src/`, `src/components/`, `public/`, and `public/assets/` groups
@@ -77,9 +79,9 @@ migration. SQLite provider caches include the grouping option and use derivation
 version `template-graph-derivation-v6` to invalidate pre-fix results.
 
 **Template integration / release status (#63):** this change is unreleased;
-the current package version is `0.1.1`. The planned release required for
-Template is `@anokye-labs/kbexplorer-engine@0.1.2`: after merge, bump the package
-and lockfile version, tag `v0.1.2`, and run the npm publish workflow. Publication
+the current package version on main is `0.2.0`. The proposed next patch release
+for Template is `@anokye-labs/kbexplorer-engine@0.2.1`: after merge, bump the
+package and lockfile version, tag `v0.2.1`, and run the npm publish workflow. Publication
 is not performed by this change. Template PR
 [620](https://github.com/anokye-labs/kbexplorer-template/pull/620) must then update
 its Engine dependency and lockfile (or replace its Engine SHA pin with the
@@ -92,6 +94,10 @@ The focused Engine fixtures independently reproduce the two-level directory
 loss and suffix-only reference extraction, then assert four authored-to-file
 reference edges and containment for equivalent root/workspace layouts. They
 do not establish the reported Template totals of 16 directories / 22 references.
+At Template commit
+[`2197f6a`](https://github.com/anokye-labs/kbexplorer-template/tree/2197f6a844d72b583f3a53da9d75d2b9a28850be/content),
+all 68 root `content/*.md` files use the plain authored provider; none opts into
+rich-Markdown. Recheck this assumption if Template's content changes.
 Template must independently compare base and migrated graphs with matching
 augmentation settings, normalize only the known relocation when comparing
 paths, and inspect directory nodes, containment, and authored-reference edges
