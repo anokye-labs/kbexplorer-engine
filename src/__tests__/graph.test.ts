@@ -48,6 +48,50 @@ describe('buildGraph', () => {
     expect(graph.related['a']!).toEqual(expect.arrayContaining(['b', 'c']));
   });
 
+  describe('connections by address', () => {
+    const edgesOf = (nodes: KBNode[], identity?: Parameters<typeof buildGraph>[2]) =>
+      buildGraph(nodes, clusters, identity).edges.map(e => `${e.from}>${e.to}`);
+    const from = (to: string) => makeNode('a', { connections: [conn(to, { relation: 'leads' })] });
+
+    it.each([
+      ['an identity', 'kg://docs/t', { identity: 'kg://docs/t' }, undefined],
+      ['an authored identity', 'urn://x/t', { identity: 'urn://x/t' }, undefined],
+      ['an id behind the default scheme', 'kg://target', {}, undefined],
+      ['an id behind the configured scheme', 'org-kb://target', {}, { scheme: 'org-kb' }],
+      ['an id behind the configured authority', 'kg://docs/target', {}, { authority: 'docs' }],
+      ['an id behind a source authority', 'kg://dir/target', {}, { sourceAuthorities: { people: 'dir' } }],
+    ])('resolves %s', (_name, to, overrides, identity) => {
+      const nodes = [from(to), makeNode('target', overrides)];
+      expect(edgesOf(nodes, identity)).toEqual(['a>target']);
+      expect(nodes[0]!.connections[0]).toMatchObject({ to: 'target', relation: 'leads' });
+    });
+
+    it('prefers a node whose id is the address itself', () => {
+      expect(edgesOf([from('kg://target'), makeNode('target'), makeNode('kg://target')])).toContain('a>kg://target');
+    });
+
+    it.each(['kg://missing', 'other://target', 'kg://docs/target'])('reports %s, which names no node', to => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const nodes = [from(to), makeNode('target')];
+      expect(buildGraph(nodes, clusters).edges.every(e => e.source === 'inferred')).toBe(true);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`"a" links to "${to}"`));
+      warn.mockRestore();
+    });
+
+    it('stays quiet about web and file URLs and plain ids', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      for (const to of ['https://target', 'HTTP://x.dev', 'file:///x', 'missing']) buildGraph([from(to)], clusters);
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it('does not link to a withheld node', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      expect(edgesOf([from('kg://target'), makeNode('target', { access: { classification: 'restricted' } })])).toEqual([]);
+      warn.mockRestore();
+    });
+  });
+
   it('stamps the resolved layer onto each node', () => {
     const nodes = [
       makeNode('file-node', { source: { type: 'file', path: 'src/file.ts' } }),

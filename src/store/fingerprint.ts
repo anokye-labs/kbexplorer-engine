@@ -7,6 +7,7 @@ import type { RepoData, RepoSource } from '../sources/repo-data';
 import type { FileTreeOptions } from '../parser';
 import type { PathMapping } from '../path-mapping';
 
+// v10: nodes from external providers carry rendered content.
 // v9: rich-Markdown, custom and unreadable access labels are now withheld;
 // cached v8 results hold nodes without the label and would keep showing them.
 // v8: consume valid URL punctuation without hiding adjacent Markdown links.
@@ -26,7 +27,7 @@ import type { PathMapping } from '../path-mapping';
 // changed derived content HTML for the same inputs, and authored docs now
 // derive an `access` label from frontmatter. Persisted v1 provider results
 // would replay pre-sanitizer HTML and unlabeled nodes, so they must miss.
-export const GRAPH_STORE_DERIVATION_VERSION = 'template-graph-derivation-v9';
+export const GRAPH_STORE_DERIVATION_VERSION = 'template-graph-derivation-v10';
 export const GRAPH_STORE_PROVIDER_ID = 'provider-pipeline';
 
 export function buildProviderResultCacheKey(

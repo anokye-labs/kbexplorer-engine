@@ -70,7 +70,7 @@ export async function orchestrateWithProviderResultStore(
   }
 
   const transformed = applyTransforms(allNodes, ctx, transforms);
-  return buildGraph(transformed, extractClusters(transformed, config));
+  return buildGraph(transformed, extractClusters(transformed, config), config.identity);
 }
 
 function dependencyFor(

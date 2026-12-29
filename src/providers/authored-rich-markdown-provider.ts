@@ -25,7 +25,7 @@
  *     prose-fence walk finds the same `<pre><code class="language-…">` fences.
  */
 import { renderSafeMarkdown } from '../safe-markdown';
-import { stripScheme } from '@anokye-labs/kbexplorer-core';
+import { slugify, stripScheme } from '@anokye-labs/kbexplorer-core';
 import {
   ingestRichMarkdown,
   type IngestedNode,
@@ -85,6 +85,17 @@ function toTemplateBlock(block: IngestedBlock): RichMarkdownBlock {
  */
 function localIdOf(ingested: IngestedNode): string {
   return ingested.id === ingested.identity ? stripScheme(ingested.id) : ingested.id;
+}
+
+/**
+ * The id of an authored file: its frontmatter `id`, else a slug of its file name.
+ *
+ * Set here rather than left to the package, whose own fallback covers any path
+ * in a repository and may change, so that links to authored content keep working.
+ */
+function authoredIdOf(ingested: IngestedNode, path: string): string {
+  if (String(ingested.data.id ?? '').trim() !== '') return ingested.id;
+  return slugify(path.replace(/.*\//, '').replace(/\.[^.]+$/, ''));
 }
 
 /**
@@ -190,7 +201,9 @@ export class AuthoredRichMarkdownProvider implements GraphProvider {
         // whether something is withheld.
         const access = readDocumentAccessLabel(path, raw);
         for (const ingested of fragment.nodes) {
-          const node = adaptIngestedNode(ingested);
+          const node = adaptIngestedNode(
+            fragment.nodes.length === 1 ? { ...ingested, id: authoredIdOf(ingested, logicalPath) } : ingested,
+          );
           if (node.source.type === 'authored') {
             node.source = { ...node.source, file: path };
           } else if (node.source.type === 'file') {

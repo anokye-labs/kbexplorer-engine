@@ -144,6 +144,9 @@ the Core provider compatibility declaration and adapts compatible factories.
 Failed or incompatible modules are warned about and skipped. The advertised
 host capabilities include graph nodes and edges, but the context does not
 provide a `sources` map; the final assembly limitation above still applies.
+A node that arrives with `rawContent` but no `content` gets its `content` from
+[`renderSafeMarkdown`](../src/safe-markdown.ts), so a provider can return plain
+Markdown.
 
 [`DEFAULT_TRANSFORMS`](../src/transforms.ts) run in order: synthesize README
 content and connections; link issues to matching directories; split eligible
@@ -154,8 +157,12 @@ and the loader apply them before cluster extraction and graph construction.
 [`buildGraph`](../src/graph.ts) filters access-withheld nodes, stamps each
 node's layer, derives directed edges from connections and parent links,
 deduplicates edges, adds inferred related edges for orphans when possible, and
-computes up to 12 related nodes per node. Missing connection targets do not
-become edges. Cross-provider id collisions warn; nodes remain in the array
+computes up to 12 related nodes per node. A connection may
+name its target by address, such as `kg://target`. The engine, not the provider,
+resolves it: first by node id, then by `identity`, then by the address without
+its scheme and the authorities set in `config.identity`. Missing connection
+targets do not become edges; an address that names no node is logged with its
+source, web and file URLs excepted. Cross-provider id collisions warn; nodes remain in the array
 while the id lookup used for edge resolution is last-wins. Cluster extraction
 precedes this filtering in the loader. The rule is core's default policy:
 confidential, restricted, unknown, private and unrecognized labels are withheld,
