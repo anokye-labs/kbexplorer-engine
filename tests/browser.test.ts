@@ -139,6 +139,32 @@ describe('browser entrypoint', () => {
     expect(requests.some(path => path.includes('/commits'))).toBe(true);
   }, 60_000);
 
+  it('keeps the opt-in SQLite store out of the initial browser chunk', async () => {
+    const result = await build({
+      stdin: {
+        contents: `export * from '@anokye-labs/kbexplorer-engine/browser';`,
+        resolveDir: process.cwd(),
+      },
+      bundle: true,
+      platform: 'browser',
+      format: 'esm',
+      splitting: true,
+      outdir: 'out',
+      write: false,
+      metafile: true,
+    });
+    const { outputs } = result.metafile;
+    const initial = Object.keys(outputs).filter(name => outputs[name]!.entryPoint === '<stdin>');
+    for (const name of initial) {
+      for (const imported of outputs[name]!.imports) {
+        if (imported.kind === 'import-statement' && !initial.includes(imported.path)) initial.push(imported.path);
+      }
+    }
+    const inputs = initial.flatMap(name => Object.keys(outputs[name]!.inputs));
+    expect(inputs.length).toBeGreaterThan(0);
+    expect(inputs.filter(path => path.includes('node_modules/sql.js'))).toEqual([]);
+  });
+
   it('bundles the full published root API for browsers', async () => {
     execFileSync(
       process.platform === 'win32' ? 'cmd.exe' : 'npm',
