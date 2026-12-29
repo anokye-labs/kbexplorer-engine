@@ -27,6 +27,7 @@ export class AuthoredProvider implements GraphProvider {
     nodemapDirs?: Record<string, Array<{ path: string; type: 'blob' | 'tree'; size?: number }>>,
     listFiles?: (pattern: string) => Promise<string[]>,
     private readonly displayPath?: (path: string) => string,
+    private readonly toPhysicalPath?: (path: string) => string,
     private readonly logicalFiles?: ReadonlySet<string>,
   ) {
     this.authoredContent = authoredContent;
@@ -75,6 +76,7 @@ export class AuthoredProvider implements GraphProvider {
         listDirectory,
         this.displayPath,
         this.displayPath,
+        this.toPhysicalPath,
       );
 
       for (const node of nodemapNodes) {

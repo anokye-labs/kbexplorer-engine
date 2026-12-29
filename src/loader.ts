@@ -52,7 +52,10 @@ export function registerProviders(
       data.nodemapDirs,
       data.listFiles,
       options.toLogicalPath,
-      options.toLogicalPath ? new Set(data.tree.filter(item => item.type === 'blob').map(item => item.path)) : undefined,
+      options.toPhysicalPath,
+      options.toLogicalPath
+        ? new Set(data.tree.filter(item => item.type === 'blob').map(item => item.path))
+        : undefined,
     ));
   }
 
@@ -60,7 +63,7 @@ export function registerProviders(
   // ingested into rich-md nodes (data.richMarkdown.blocks) by the published
   // provider's pure `./lib`; AuthoredProvider skips these (no double-emit).
   if (Object.keys(data.authoredContent).length > 0) {
-    registry.register(new AuthoredRichMarkdownProvider(data.authoredContent));
+    registry.register(new AuthoredRichMarkdownProvider(data.authoredContent, options.toLogicalPath));
   }
 
   const workPRs = data.pullRequests.map(pr => ({

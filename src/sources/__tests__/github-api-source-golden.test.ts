@@ -31,6 +31,9 @@ const treeFixture = {
     { path: 'content/config.yaml', type: 'blob', size: 74 },
     { path: 'content/alpha.md', type: 'blob', size: 66 },
     { path: 'content/beta.md', type: 'blob', size: 62 },
+    { path: 'packages/app/content/gamma.md', type: 'blob', size: 55 },
+    { path: 'packages/app/src/main.ts', type: 'blob', size: 20 },
+    { path: 'packages/app/src/target.ts', type: 'blob', size: 22 },
     { path: 'content/themes', type: 'tree' },
     { path: 'content/themes/extra.yaml', type: 'blob', size: 82 },
     { path: 'content-model', type: 'tree' },
@@ -46,10 +49,13 @@ const fileContents: Record<string, string> = {
   'content/config.yaml': 'clusters:\n  core:\n    name: Core\n    color: \'#000000\'\ntheme:\n  themesFile: content/themes/extra.yaml\n',
   'content/alpha.md': '---\nid: alpha\ntitle: Alpha\ncluster: core\n---\n# Alpha\n\nBody alpha.\n',
   'content/beta.md': '---\nid: beta\ntitle: Beta\ncluster: core\n---\n# Beta\n\nBody beta.\n',
+  'packages/app/content/gamma.md': '---\nid: gamma\ntitle: Gamma\ncluster: core\n---\n# Gamma\n\nBody gamma.\n',
+  'packages/app/src/main.ts': 'export default 1;\n',
+  'packages/app/src/target.ts': 'export default 2;\n',
   'content/themes/extra.yaml': 'themes:\n  midnight:\n    displayName: Midnight\n    brand:\n      primary: \'#101020\'\n',
   'content-model/entities/thing.yaml': 'kind: entity\nid: thing-1\n',
   'content-model/schema.yaml': 'kind: schema\nname: demo\n',
-  'nodemap.yaml': 'nodes:\n  - id: alpha\n    file: content/alpha.md\n  - id: content-files\n    glob: "content/*.md"\n    each: file\n  - id: content-model-dir\n    directory: content-model\n',
+  'nodemap.yaml': 'nodes:\n  - id: alpha\n    file: content/alpha.md\n  - id: content-files\n    glob: "content/*.md"\n    each: file\n  - id: content-model-dir\n    directory: content-model\n  - id: main\n    file: src/main.ts\n  - id: source-files\n    glob: "src/*.ts"\n    each: file\n',
   'README.md': '# Fixture Repo\n\nHello.\n',
   '.github/CODEOWNERS': '* @octocat\n',
 };
@@ -132,6 +138,32 @@ afterEach(() => {
 });
 
 describe('GitHubApiSource — parity with FileSystemSource for engine#23 fields', () => {
+  it('acquires authored Markdown under a relocated configured contentPath', async () => {
+    const apiSource = new GitHubApiSource({ ...source, path: 'docs' }, 'standard');
+    const data = await apiSource.getRepoData({
+      pathMappings: [{ from: 'packages/app/content', to: 'docs' }],
+    });
+
+    expect(data.authoredContent['packages/app/content/gamma.md']).toBe(fileContents['packages/app/content/gamma.md']);
+    expect(requestedUrls.some(url => url.includes('/contents/packages/app/content/gamma.md?'))).toBe(true);
+  });
+
+  it('collects mapped logical nodemap file and glob entries from physical tree paths', async () => {
+    const apiSource = new GitHubApiSource(source, 'standard');
+    const data = await apiSource.getRepoData({
+      pathMappings: [{ from: 'packages/app/src', to: 'src' }],
+    });
+
+    expect(data.nodemapFiles).toMatchObject({
+      'packages/app/src/main.ts': fileContents['packages/app/src/main.ts'],
+      'packages/app/src/target.ts': fileContents['packages/app/src/target.ts'],
+    });
+    await expect(data.listFiles?.('packages/app/src/*.ts')).resolves.toEqual([
+      'packages/app/src/main.ts',
+      'packages/app/src/target.ts',
+    ]);
+  });
+
   it('populates nodemapRaw/nodemapFiles/nodemapDirs/themeFileRaw/branches/repoMetadata', async () => {
     const apiSource = new GitHubApiSource(source, 'full');
     const manifest = await buildManifest(apiSource, { generatedAt: '2024-01-01T00:00:00.000Z' });

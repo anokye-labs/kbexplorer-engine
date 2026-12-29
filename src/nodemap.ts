@@ -153,8 +153,9 @@ async function processSingleFile(
   entry: NodeMapEntry,
   readFile: (path: string) => Promise<string | null>,
   displayPath: (path: string) => string = path => path,
+  toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
-  const filePath = entry.file!;
+  const filePath = toPhysicalPath(entry.file!);
   const content = await readFile(filePath);
   if (content === null) return [];
 
@@ -194,14 +195,16 @@ async function processSingleFile(
 async function processMerge(
   entry: NodeMapEntry,
   readFile: (path: string) => Promise<string | null>,
+  displayPath: (path: string) => string = path => path,
+  toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
-  const files = entry.files!;
+  const files = entry.files!.map(toPhysicalPath);
   const parts: string[] = [];
 
   for (const filePath of files) {
     const content = await readFile(filePath);
     if (content === null) continue;
-    const name = filePath.split('/').pop() ?? filePath;
+    const name = displayPath(filePath).split('/').pop() ?? filePath;
     parts.push(`## ${name}\n\n${content}`);
   }
 
@@ -233,13 +236,23 @@ async function processGlob(
   readFile: (path: string) => Promise<string | null>,
   listFiles?: (pattern: string) => Promise<string[]>,
   displayPath: (path: string) => string = path => path,
+  toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
   if (!listFiles) return [];
 
-  let paths = await listFiles(entry.glob!);
+  const pattern = entry.glob!;
+  const wildcard = pattern.search(/[?*]/);
+  const slash = wildcard < 0 ? -1 : pattern.lastIndexOf('/', wildcard);
+  const logicalDirectory = slash < 0 ? '' : pattern.slice(0, slash);
+  const suffix = slash < 0 ? '' : pattern.slice(slash);
+  const physicalDirectory = logicalDirectory ? toPhysicalPath(logicalDirectory) : '';
+  const physicalPattern = logicalDirectory
+    ? `${physicalDirectory}${physicalDirectory ? suffix : suffix.slice(1)}`
+    : pattern;
+  let paths = await listFiles(physicalPattern);
 
   if (entry.exclude?.length) {
-    paths = paths.filter(p => !matchesAnyGlob(p, entry.exclude!));
+    paths = paths.filter(p => !matchesAnyGlob(displayPath(p), entry.exclude!));
   }
 
   const nodes: KBNode[] = [];
@@ -271,10 +284,11 @@ async function processDirectory(
     dir: string,
   ) => Promise<{ path: string; type: 'blob' | 'tree'; size?: number }[]>,
   displayPath: (path: string) => string = path => path,
+  toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
   if (!listDirectory) return [];
 
-  const dir = entry.directory!;
+  const dir = toPhysicalPath(entry.directory!);
   const items = await listDirectory(dir);
 
   const lines = items.map(item => {
@@ -500,6 +514,8 @@ export async function loadNodeMap(
   displayPath?: (path: string) => string,
   /** Map physical repository paths to their logical graph paths. */
   toLogicalPath: (path: string) => string = path => path,
+  /** Map logical nodemap paths back to the physical inventory used for I/O. */
+  toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
   const map = yaml.parse(nodemapRaw) as NodeMap;
   if (!map?.nodes?.length) return [];
@@ -511,13 +527,13 @@ export async function loadNodeMap(
     let nodes: KBNode[] = [];
 
     if (entry.file) {
-      nodes = await processSingleFile(entry, readFile, displayPath);
+      nodes = await processSingleFile(entry, readFile, displayPath, toPhysicalPath);
     } else if (entry.files) {
-      nodes = await processMerge(entry, readFile);
+      nodes = await processMerge(entry, readFile, displayPath, toPhysicalPath);
     } else if (entry.glob && entry.each === 'file') {
-      nodes = await processGlob(entry, readFile, listFiles, displayPath);
+      nodes = await processGlob(entry, readFile, listFiles, displayPath, toPhysicalPath);
     } else if (entry.directory) {
-      nodes = await processDirectory(entry, listDirectory, displayPath);
+      nodes = await processDirectory(entry, listDirectory, displayPath, toPhysicalPath);
     }
 
     entryNodeIds.set(entry.id, nodes.map(n => n.id));
@@ -553,6 +569,8 @@ export async function collectNodemapData(
   tree: GHTreeItem[],
   readFile: (path: string) => Promise<string | null>,
   listDirectory: (dir: string) => Promise<GHTreeItem[]>,
+  toPhysicalPath: (path: string) => string = path => path,
+  toLogicalPath: (path: string) => string = path => path,
 ): Promise<CollectedNodemapData> {
   let map: NodeMap;
   try {
@@ -567,22 +585,27 @@ export async function collectNodemapData(
 
   const expandGlob = (pattern: string, exclude?: string[]): string[] => {
     const regex = globToRegex(pattern);
-    let matches = tree.filter(e => e.type === 'blob' && regex.test(e.path)).map(e => e.path);
+    let matches = tree
+      .filter(e => e.type === 'blob' && (regex.test(e.path) || regex.test(toLogicalPath(e.path))))
+      .map(e => e.path);
     if (exclude?.length) {
-      matches = matches.filter(p => !matchesAnyGlob(p, exclude));
+      matches = matches.filter(p =>
+        !matchesAnyGlob(p, exclude) && !matchesAnyGlob(toLogicalPath(p), exclude));
     }
     return matches;
   };
 
   for (const entry of map.nodes) {
     if (entry.file) {
-      const content = await readFile(entry.file);
-      if (content !== null) nodemapFiles[entry.file] = content;
+      const path = toPhysicalPath(entry.file);
+      const content = await readFile(path);
+      if (content !== null) nodemapFiles[path] = content;
     }
     if (entry.files) {
       for (const f of entry.files) {
-        const content = await readFile(f);
-        if (content !== null) nodemapFiles[f] = content;
+        const path = toPhysicalPath(f);
+        const content = await readFile(path);
+        if (content !== null) nodemapFiles[path] = content;
       }
     }
     if (entry.glob && entry.each === 'file') {
@@ -592,7 +615,8 @@ export async function collectNodemapData(
       }
     }
     if (entry.directory) {
-      nodemapDirs[entry.directory] = await listDirectory(entry.directory);
+      const dir = toPhysicalPath(entry.directory);
+      nodemapDirs[dir] = await listDirectory(dir);
     }
   }
 

@@ -48,9 +48,10 @@ import { loadConfig } from '../parser';
 import type { ContentModelSource } from '../content-model';
 import { hasExplicitStructuredContentPath, resolveStructuredContentPath } from '../structured-content';
 import { collectNodemapData } from '../nodemap';
+import { globToRegex } from '../glob';
 import type { EngineEnv } from '../env';
 import type { RepoData, RepoSource, RepoSourceOptions, RepoPullRequest, RepoMetadata } from './repo-data';
-import { toLogicalPath } from '../path-mapping';
+import { planPathMapping, toLogicalPath } from '../path-mapping';
 
 export type ResolutionPreset = 'summary' | 'standard' | 'full';
 
@@ -158,9 +159,43 @@ export class GitHubApiSource implements RepoSource {
 
   async getRepoData(options?: RepoSourceOptions): Promise<RepoData> {
     const data = await this.fetch();
+    const authoredContent = { ...data.authoredContent };
     const structuralFiles = { ...data.structuralFiles };
     const mappings = options?.pathMappings;
+    const mapping = mappings?.length ? planPathMapping(mappings, data.tree) : undefined;
+    let nodemapFiles = data.nodemapFiles;
+    let nodemapDirs = data.nodemapDirs;
     if (mappings?.length) {
+      const configuredContentPath = data.config.source.path?.replace(/^\/+|\/+$/g, '');
+      if (configuredContentPath) {
+        const contentPrefix = `${configuredContentPath}/`;
+        const authoredPaths = data.tree
+          .filter(item =>
+            item.type === 'blob' &&
+            item.path.endsWith('.md') &&
+            toLogicalPath(item.path, mappings).startsWith(contentPrefix) &&
+            authoredContent[item.path] === undefined,
+          )
+          .map(item => item.path);
+        const files = await fetchFiles(this.source, authoredPaths, this.env, this.cache);
+        for (const [path, content] of files) authoredContent[path] = content;
+      }
+
+      if (data.nodemapRaw && mapping) {
+        const collected = await collectNodemapData(
+          data.nodemapRaw,
+          data.tree,
+          async path =>
+            data.nodemapFiles[path] ??
+            await fetchFile(this.source, path, this.env, this.cache).catch(() => null),
+          async dir => data.nodemapDirs[dir] ?? await this.listNodemapDirFromTree(data.tree, dir),
+          mapping.toPhysical,
+          mapping.toLogical,
+        );
+        nodemapFiles = collected.nodemapFiles;
+        nodemapDirs = collected.nodemapDirs;
+      }
+
       const structuralPaths = data.tree
         .filter(item =>
           item.type === 'blob' &&
@@ -183,15 +218,20 @@ export class GitHubApiSource implements RepoSource {
     return {
       repo: this.source.repo,
       tree: data.tree,
-      authoredContent: data.authoredContent,
+      authoredContent,
       nodemapRaw: data.nodemapRaw,
       // `nodemapFiles`/`nodemapDirs` are omitted (rather than assigned empty
       // objects) when there's nothing to report — this package enables
       // exactOptionalPropertyTypes, and the loader/manifest convention is to
       // leave optional fields unset rather than emit noisy `{}`.
-      ...(Object.keys(data.nodemapFiles).length > 0 ? { nodemapFiles: data.nodemapFiles } : {}),
-      ...(Object.keys(data.nodemapDirs).length > 0 ? { nodemapDirs: data.nodemapDirs } : {}),
-      listFiles: async () => [],
+      ...(Object.keys(nodemapFiles).length > 0 ? { nodemapFiles } : {}),
+      ...(Object.keys(nodemapDirs).length > 0 ? { nodemapDirs } : {}),
+      listFiles: mappings?.length
+        ? async pattern => {
+          const matches = globToRegex(pattern);
+          return data.tree.filter(item => item.type === 'blob' && matches.test(item.path)).map(item => item.path);
+        }
+        : async () => [],
       issues: data.issues,
       // Reproduce the former remote shaping: no head_branch (so WorkProvider
       // emits no branch connections), user/assignees retained for people.

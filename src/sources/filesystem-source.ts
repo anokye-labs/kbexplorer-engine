@@ -23,7 +23,7 @@ import type { ContentModelSource } from '../content-model';
 import { globToRegex } from '../glob';
 import { collectNodemapData } from '../nodemap';
 import type { RepoData, RepoSource, RepoSourceOptions } from './repo-data';
-import { toLogicalPath } from '../path-mapping';
+import { planPathMapping, toLogicalPath } from '../path-mapping';
 
 /** Options controlling how a {@link FileSystemSource} interprets a directory. */
 export interface FileSystemSourceOptions {
@@ -169,7 +169,9 @@ export class FileSystemSource implements RepoSource {
       const isAuthoredMd =
         file.path.endsWith('.md') &&
         file.path !== 'README.md' &&
-        (rootScan ? !file.path.includes('/') : file.path.startsWith(contentPrefix));
+        (rootScan
+          ? !toLogicalPath(file.path, mappings ?? []).includes('/')
+          : toLogicalPath(file.path, mappings ?? []).startsWith(contentPrefix));
       if (isAuthoredMd) {
         authoredContent[file.path] = await this.read(file.path);
         continue;
@@ -214,11 +216,14 @@ export class FileSystemSource implements RepoSource {
     if (nodemapRaw !== null) {
       // Nodemap glob expansion uses `files` independent of `includeFileTree` (which only controls
       // whether `RepoData.tree` itself is exposed to the loader).
+      const mapping = mappings?.length ? planPathMapping(mappings, files) : undefined;
       const collected = await collectNodemapData(
         nodemapRaw,
         files,
         path => this.readSafe(path),
         dir => this.listNodemapDir(dir),
+        mapping?.toPhysical,
+        mapping?.toLogical,
       );
       nodemapFiles = collected.nodemapFiles;
       nodemapDirs = collected.nodemapDirs;

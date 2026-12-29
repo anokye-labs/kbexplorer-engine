@@ -166,6 +166,191 @@ describe('pathMappings', () => {
       .toEqual({ type: 'file', path: physicalMain });
   });
 
+  it('resolves logical nodemap file, glob, and directory paths against physical inventory', async () => {
+    const physicalMain = `${app}src/main.ts`;
+    const physicalTarget = `${app}src/target.ts`;
+    const physicalDirectory = `${app}src`;
+    let listedPattern = '';
+    const data = {
+      ...fixture(),
+      tree: [blob(physicalMain), blob(physicalTarget)],
+      authoredContent: {},
+      nodemapRaw: `nodes:
+  - id: main
+    file: src/main.ts
+  - id: each
+    glob: src/*.ts
+    each: file
+  - id: source
+    directory: src`,
+      nodemapFiles: {
+        [physicalMain]: 'export default 1;',
+        [physicalTarget]: 'export default 2;',
+      },
+      nodemapDirs: {
+        [physicalDirectory]: [blob(physicalMain), blob(physicalTarget)],
+      },
+      listFiles: async (pattern: string) => {
+        listedPattern = pattern;
+        return [physicalMain, physicalTarget];
+      },
+      readme: null,
+    };
+
+    const graph = await load(data, [{ from: `${app}src`, to: 'src' }]);
+
+    expect(listedPattern).toBe(`${app}src/*.ts`);
+    expect(graph.nodes.find(node => node.id === 'main')?.source)
+      .toEqual({ type: 'file', path: physicalMain });
+    expect(graph.nodes.find(node => node.id === 'source')?.source)
+      .toEqual({ type: 'file', path: physicalDirectory });
+    expect(graph.nodes.find(node => node.id === 'each-main')?.title).toBe('main');
+    expect(graph.nodes.find(node => node.id === 'each-target')?.title).toBe('target');
+  });
+
+  it('collects logical nodemap entries from a relocated filesystem tree', async () => {
+    const physicalMain = `${app}src/main.ts`;
+    const physicalTarget = `${app}src/target.ts`;
+    const physicalDirectory = `${app}src`;
+    const nodemapPath = 'nodemap.yaml';
+    const source = new FileSystemSource('.', {
+      repo: 'template',
+      tree: [blob(physicalMain), blob(physicalTarget), blob(nodemapPath)],
+      readFile: async path => {
+        if (path === nodemapPath) {
+          return `nodes:
+  - id: main
+    file: src/main.ts
+  - id: each
+    glob: src/*.ts
+    each: file
+  - id: source
+    directory: src`;
+        }
+        if (path === physicalMain) return 'export default 1;';
+        if (path === physicalTarget) return 'export default 2;';
+        return null;
+      },
+      listDir: async dir => dir === physicalDirectory
+        ? [blob(physicalMain), blob(physicalTarget)]
+        : [],
+    });
+
+    const graph = await loadKnowledgeBase(DEFAULT_CONFIG, {
+      source,
+      pathMappings: [{ from: `${app}src`, to: 'src' }],
+    });
+
+    expect(graph.nodes.find(node => node.id === 'main')?.source)
+      .toEqual({ type: 'file', path: physicalMain });
+    expect(graph.nodes.find(node => node.id === 'each-main')?.source)
+      .toEqual({ type: 'file', path: physicalMain });
+    expect(graph.nodes.find(node => node.id === 'source')?.source)
+      .toEqual({ type: 'file', path: physicalDirectory });
+  });
+
+  it('acquires authored Markdown from contentPath after it is relocated', async () => {
+    const physicalDoc = `${app}content/guide.md`;
+    const source = new FileSystemSource('.', {
+      repo: 'template',
+      tree: [blob(physicalDoc)],
+      readFile: async path => path === physicalDoc
+        ? '---\nid: guide\ntitle: Guide\n---\nMoved content.'
+        : null,
+    });
+
+    const graph = await loadKnowledgeBase(DEFAULT_CONFIG, {
+      source,
+      pathMappings: [{ from: `${app}content`, to: 'content' }],
+    });
+
+    expect(graph.nodes.find(node => node.id === 'guide')?.source)
+      .toEqual({ type: 'authored', file: physicalDoc });
+  });
+
+  it('resolves relative Markdown links from the physical authored location', async () => {
+    const physicalDoc = `${app}src/notes.md`;
+    const physicalTarget = `${app}scripts/build.ts`;
+    const data = {
+      ...fixture(app),
+      tree: [blob(physicalDoc), blob(physicalTarget)],
+      authoredContent: {
+        [physicalDoc]: `---\nid: notes\n---\n[Build](../scripts/build.ts)`,
+      },
+      nodemapRaw: null,
+      nodemapFiles: {},
+      nodemapDirs: {},
+      structuralFiles: {},
+      readme: null,
+    };
+    const graph = await load(data, [
+      { from: physicalDoc, to: 'docs/nested/notes.md' },
+      { from: `${app}scripts`, to: 'scripts' },
+    ]);
+
+    expect(graph.edges).toContainEqual(expect.objectContaining({
+      from: 'notes',
+      to: 'file-scripts/build.ts',
+      type: 'references',
+    }));
+  });
+
+  it('prefers an existing logical relative target over a physical spelling', async () => {
+    const physicalDoc = `${app}src/notes.md`;
+    const data = {
+      ...fixture(app),
+      tree: [
+        ...fixture(app).tree,
+        blob('scripts/tool.ts'),
+        blob(`${app}scripts/tool.ts`),
+      ],
+      authoredContent: {
+        [physicalDoc]: '---\nid: notes\n---\n[Tool](../scripts/tool.ts)',
+      },
+      nodemapRaw: null,
+      nodemapFiles: {},
+      nodemapDirs: {},
+      structuralFiles: {},
+      readme: null,
+    };
+    const graph = await load(data, [{ from: `${app}src`, to: 'src' }]);
+
+    expect(graph.edges).toContainEqual(expect.objectContaining({
+      from: 'notes',
+      to: 'file-scripts/tool.ts',
+      type: 'references',
+    }));
+    expect(graph.edges).not.toContainEqual(expect.objectContaining({
+      from: 'notes',
+      to: `file-${app}scripts/tool.ts`,
+    }));
+  });
+
+  it('keeps rich-Markdown generated identity logical and its source physical', async () => {
+    const physicalDoc = `${app}docs/original.md`;
+    const data = {
+      ...fixture(app),
+      tree: [blob(physicalDoc)],
+      authoredContent: {
+        [physicalDoc]: `---\ntitle: Guide\ndisplay: rich-markdown\n---\n# Guide\n\nRich content.`,
+      },
+      nodemapRaw: null,
+      nodemapFiles: {},
+      nodemapDirs: {},
+      structuralFiles: {},
+      readme: null,
+    };
+    const graph = await load(data, [
+      { from: physicalDoc, to: 'content/guide.md' },
+    ]);
+    const guide = graph.nodes.find(node => node.provider === 'authored-rich-markdown');
+
+    expect(guide?.id).toBe('guide');
+    expect(guide?.identity).toBe('urn:content:guide');
+    expect(guide?.source).toEqual({ type: 'authored', file: physicalDoc });
+    expect(guide?.sourceFile?.path).toBe(physicalDoc);
+  });
+
   it('keeps legacy ids, containment, references and order for a relocated project', async () => {
     const before = await load(fixture());
     const after = await load(fixture(app, ''), mappings);
@@ -417,6 +602,16 @@ Holder.`;
     );
 
     expect(plan?.toPhysical('src')).toBe('packages/app/src');
+  });
+
+  it('maps synthetic logical parents of root-level physical sources to the repository root', () => {
+    const plan = planPathMapping(
+      [{ from: 'src', to: 'packages/app/src' }],
+      [blob('src/index.ts')],
+    );
+
+    expect(plan?.toPhysical('packages/app')).toBe('');
+    expect(plan?.toPhysical('packages/app/src')).toBe('src');
   });
 
   it('maps matching authored identities even when no file tree is available', () => {

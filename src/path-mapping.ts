@@ -131,7 +131,7 @@ export function planPathMapping(
   const logicalDirs = new Set<string>();
   const physicalDirByLogical = new Map<string, string>();
   const addDirectoryAlias = (logicalPath: string | undefined, physicalPath: string | undefined) => {
-    if (!logicalPath || !physicalPath) return;
+    if (!logicalPath || physicalPath === undefined) return;
     const existing = physicalDirByLogical.get(logicalPath);
     if (existing !== undefined && existing !== physicalPath) {
       throw new Error(
@@ -164,6 +164,9 @@ export function planPathMapping(
       addDirectoryAlias(logicalDirectory, physicalDirectory);
       physicalDirectory = parentPath(physicalDirectory);
       logicalDirectory = parentPath(logicalDirectory);
+    }
+    if (!physicalDirectory && logicalDirectory) {
+      addDirectoryAlias(logicalDirectory, '');
     }
   }
   for (const logical of physicalFiles.keys()) {
