@@ -62,7 +62,8 @@ export async function orchestrateWithTransforms(
   transforms: readonly GraphTransform[] = DEFAULT_TRANSFORMS,
 ): Promise<KBGraph> {
   const allNodes = await collectProviderNodes(registry, config);
-  const transformed = applyTransforms(allNodes, ctx, transforms);
+  // Filter first: a transform may copy a node's text into nodes without its label.
+  const transformed = applyTransforms(filterAccessWithheld(allNodes), ctx, transforms);
   const visibleNodes = filterAccessWithheld(transformed);
   const clusters = extractClusters(visibleNodes, config);
   return buildGraph(visibleNodes, clusters);

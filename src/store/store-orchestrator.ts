@@ -70,7 +70,8 @@ export async function orchestrateWithProviderResultStore(
     previousContentHash = await hashProviderResultPrefix(provider.id, allNodes);
   }
 
-  const transformed = applyTransforms(allNodes, ctx, transforms);
+  // Filter first: a transform may copy a node's text into nodes without its label.
+  const transformed = applyTransforms(filterAccessWithheld(allNodes), ctx, transforms);
   const visibleNodes = filterAccessWithheld(transformed);
   return buildGraph(visibleNodes, extractClusters(visibleNodes, config));
 }

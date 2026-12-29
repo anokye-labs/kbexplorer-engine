@@ -23,8 +23,13 @@ export function collectWithheldPaths(data: {
   readme: string | null;
   contentModel: ContentModelSource | null;
   unavailableNodemapPaths?: string[];
+  withheldPaths?: string[];
+  themeFilePath?: string;
+  themeFileRaw?: string | null;
 }): Set<string> {
-  const withheld = new Set((data.unavailableNodemapPaths ?? []).map(normalizeRepoPath));
+  const withheld = new Set(
+    [...(data.unavailableNodemapPaths ?? []), ...(data.withheldPaths ?? [])].map(normalizeRepoPath),
+  );
   const addWithheldFiles = (files: Record<string, string> | undefined, prefix = '') => {
     if (!files || typeof files !== 'object' || Array.isArray(files)) return;
     for (const [path, raw] of Object.entries(files)) {
@@ -37,6 +42,9 @@ export function collectWithheldPaths(data: {
   addWithheldFiles(data.nodemapFiles ?? {});
   addWithheldFiles(data.structuralFiles);
   if (data.readme !== null) addWithheldFiles({ 'README.md': data.readme });
+  if (data.themeFilePath && typeof data.themeFileRaw === 'string') {
+    addWithheldFiles({ [data.themeFilePath]: data.themeFileRaw });
+  }
   if (data.contentModel && typeof data.contentModel.root === 'string') {
     addWithheldFiles(data.contentModel.files, data.contentModel.root);
   }

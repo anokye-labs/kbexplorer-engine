@@ -758,7 +758,7 @@ export async function loadRepoContent(source: SourceConfig, env?: EngineEnv, cac
   nodes.push(...dirNodes);
 
   // README as a single node with content-based connections
-  if (readme) {
+  if (readme && !isDocumentWithheld('README.md', readme)) {
     const readmeConns: Connection[] = [];
     const lower = readme.toLowerCase();
     const issueRefs = extractIssueRefs(readme);

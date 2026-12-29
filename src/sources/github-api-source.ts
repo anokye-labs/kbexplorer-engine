@@ -47,6 +47,7 @@ import type { GHIssue, GHTreeItem, GHCommit, GHRelease } from '../github-types';
 import { loadConfig } from '../parser';
 import type { ContentModelSource } from '../content-model';
 import { hasExplicitStructuredContentPath, resolveStructuredContentPath } from '../structured-content';
+import { createCachedReader, inspectListedMarkdown, warnUnreadableMarkdown } from './inspect-markdown';
 import { collectNodemapData } from '../nodemap';
 import { globToRegex } from '../glob';
 import type { EngineEnv } from '../env';
@@ -74,12 +75,16 @@ interface FetchedData {
   nodemapFiles: Record<string, string>;
   nodemapDirs: Record<string, GHTreeItem[]>;
   unavailableNodemapPaths: string[];
+  /** Listed Markdown found to be withheld, or unreadable, by {@link inspectListedMarkdown}. */
+  withheldPaths?: string[];
+  unreadableListedPaths?: string[];
 }
 
 type RepoFiles = Pick<
   FetchedData,
   | 'tree' | 'authoredContent' | 'structuralFiles' | 'structuredNodeMapRaw'
   | 'contentModel' | 'nodemapFiles' | 'nodemapDirs' | 'unavailableNodemapPaths'
+  | 'withheldPaths' | 'unreadableListedPaths'
 >;
 
 /** Whether a repo path is a `.github` structural artifact or a CODEOWNERS file. */
@@ -235,7 +240,9 @@ export class GitHubApiSource implements RepoSource {
       // leave optional fields unset rather than emit noisy `{}`.
       ...(Object.keys(nodemapFiles).length > 0 ? { nodemapFiles } : {}),
       ...(Object.keys(nodemapDirs).length > 0 ? { nodemapDirs } : {}),
-      ...(unavailableNodemapPaths.length > 0 ? { unavailableNodemapPaths } : {}),
+      ...(unavailableNodemapPaths.length > 0 || data.unreadableListedPaths?.length
+        ? { unavailableNodemapPaths: [...new Set([...unavailableNodemapPaths, ...data.unreadableListedPaths ?? []])] }
+        : {}),
       listFiles: mappings?.length
         ? async pattern => {
           const matches = globToRegex(pattern);
@@ -272,6 +279,8 @@ export class GitHubApiSource implements RepoSource {
       contentModel: data.contentModel ?? null,
       readme: data.readme,
       themeFileRaw: data.themeFileRaw,
+      ...(data.config.theme?.themesFile ? { themeFilePath: data.config.theme.themesFile } : {}),
+      ...(data.withheldPaths?.length ? { withheldPaths: data.withheldPaths } : {}),
     };
   }
 
@@ -408,6 +417,7 @@ export class GitHubApiSource implements RepoSource {
       : Promise.resolve<string | null>(null);
 
     const nodemapRawPromise = fetchNodemapRaw(source, env, cache);
+    const readmePromise = fetchFile(source, 'README.md', env, cache).catch(() => null);
 
     const [
       issues, pullRequests, readme, releases, themeFileRaw, branches, repoMetadata, nodemapRaw, commits, repoFiles,
@@ -416,7 +426,7 @@ export class GitHubApiSource implements RepoSource {
       preset === 'summary'
         ? Promise.resolve<GHIssue[]>([])
         : fetchPullRequests(source, env, cache).catch(() => [] as GHIssue[]),
-      fetchFile(source, 'README.md', env, cache).catch(() => null),
+      readmePromise,
       fetchReleases(source, 30, env, cache).catch(() => [] as GHRelease[]),
       themeFilePromise,
       fetchBranches(source, env, cache).catch(() => [] as GHBranchInfo[]),
@@ -425,7 +435,7 @@ export class GitHubApiSource implements RepoSource {
       preset === 'full'
         ? fetchCommits(source, 50, env, cache).catch(() => [] as GHCommit[])
         : Promise.resolve<GHCommit[]>([]),
-      this.fetchRepoFiles(config, nodemapRawPromise),
+      this.fetchRepoFiles(config, nodemapRawPromise, readmePromise),
     ]);
 
     return {
@@ -438,7 +448,11 @@ export class GitHubApiSource implements RepoSource {
    * The tree and everything located through it. Runs alongside the list
    * endpoints; its own file groups stay sequential to bound request concurrency.
    */
-  private async fetchRepoFiles(config: KBConfig, nodemapRawPromise: Promise<string | null>): Promise<RepoFiles> {
+  private async fetchRepoFiles(
+    config: KBConfig,
+    nodemapRawPromise: Promise<string | null>,
+    readmePromise: Promise<string | null>,
+  ): Promise<RepoFiles> {
     const source = this.source;
     const preset = this.preset;
     const env = this.env;
@@ -452,6 +466,8 @@ export class GitHubApiSource implements RepoSource {
     let nodemapFiles: Record<string, string> = {};
     let nodemapDirs: Record<string, GHTreeItem[]> = {};
     let unavailableNodemapPaths: string[] = [];
+    let withheldPaths: string[] = [];
+    let unreadableListedPaths: string[] = [];
 
     if (preset === 'standard' || preset === 'full') {
       const fullTree = await fetchTree(source, undefined, env, cache).catch(() => null);
@@ -501,12 +517,27 @@ export class GitHubApiSource implements RepoSource {
       }
 
       const nodemapRaw = await nodemapRawPromise;
+      const readme = await readmePromise;
+      const sizes = new Map(tree.map(item => [item.path, item.size ?? 0]));
+      const readForAccess = createCachedReader(
+        async path => {
+          const content = await fetchFile(source, path, env, cache).catch(() => null);
+          // The contents API returns no content for large files, which hides their label.
+          return content === '' && (sizes.get(path) ?? 0) > 0 ? null : content;
+        },
+        authoredContent,
+        structuralFiles,
+        Object.fromEntries(
+          Object.entries(contentModel?.files ?? {}).map(([path, raw]) => [`${contentModel!.root}/${path}`, raw]),
+        ),
+        readme === null ? {} : { 'README.md': readme },
+      );
       if (nodemapRaw !== null) {
         try {
           const collected = await collectNodemapData(
             nodemapRaw,
             tree,
-            path => fetchFile(source, path, env, cache).catch(() => null),
+            readForAccess,
             dir => this.listNodemapDirFromTree(tree, dir),
           );
           nodemapFiles = collected.nodemapFiles;
@@ -516,6 +547,11 @@ export class GitHubApiSource implements RepoSource {
           // Malformed nodemap.yaml — safe no-op.
         }
       }
+
+      const inspected = await inspectListedMarkdown(tree, readForAccess);
+      withheldPaths = inspected.withheldPaths;
+      unreadableListedPaths = inspected.unavailablePaths;
+      warnUnreadableMarkdown([...new Set([...unavailableNodemapPaths, ...unreadableListedPaths])]);
     }
 
     return {
@@ -527,6 +563,8 @@ export class GitHubApiSource implements RepoSource {
       nodemapFiles,
       nodemapDirs,
       unavailableNodemapPaths,
+      withheldPaths,
+      unreadableListedPaths,
     };
   }
 

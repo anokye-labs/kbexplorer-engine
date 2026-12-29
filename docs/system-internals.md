@@ -161,7 +161,13 @@ precedes this filtering in the loader. The rule is core's default policy:
 confidential, restricted, unknown, private and unrecognized labels are withheld,
 as they are in the search index. [`buildManifest`](../src/sources/build-manifest.ts)
 applies the same rule and leaves withheld documents out of the manifest, unless
-`includeWithheld` is set. This visibility filter is not a substitute for access
+`includeWithheld` is set. The loader and the manifest also leave
+withheld paths out of file listings. To do that, `FileSystemSource` and
+`GitHubApiSource` read every Markdown file in the tree they list, including files
+they do not otherwise load. A file that cannot be read is withheld, with a
+warning. With the GitHub source this is one request per such file (at most eight
+at a time), so large repositories need an authenticated token to stay within rate
+limits. This visibility filter is not a substitute for access
 control at the source, storage or application boundary.
 
 The [node-type registry](../src/node-types/registry.ts) stores type metadata

@@ -21,6 +21,7 @@ import type { Affordance, Resource, ResourceQuery } from '@anokye-labs/kbexplore
 import type { GHTreeItem } from '../github-types';
 import type { ContentModelSource } from '../content-model';
 import { globToRegex } from '../glob';
+import { createCachedReader, inspectListedMarkdown, warnUnreadableMarkdown } from './inspect-markdown';
 import { collectNodemapData } from '../nodemap';
 import type { RepoData, RepoSource, RepoSourceOptions } from './repo-data';
 import { planPathMapping, toLogicalPath } from '../path-mapping';
@@ -88,6 +89,11 @@ const ALWAYS_IGNORE = new Set(['.git', 'node_modules', 'dist']);
 
 /** Skip `.github` blobs larger than this (mirrors the manifest/API caps). */
 const MAX_STRUCTURAL_FILE_SIZE = 256 * 1024;
+
+/** Re-key files held relative to `root` by their repository path. */
+function prefixKeys(files: Record<string, string>, root: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(files).map(([path, content]) => [`${root}/${path}`, content]));
+}
 
 /** Whether a repo-relative path is a `.github` structural artifact or CODEOWNERS. */
 function isStructuralPath(path: string, mappings?: RepoSourceOptions['pathMappings']): boolean {
@@ -215,7 +221,14 @@ export class FileSystemSource implements RepoSource {
     const nodemapRaw = await this.readNodemapRaw();
     let nodemapFiles: Record<string, string> | undefined;
     let nodemapDirs: Record<string, GHTreeItem[]> | undefined;
-    let unavailableNodemapPaths: string[] | undefined;
+    let unavailableNodemapPaths: string[] = [];
+    const readForAccess = createCachedReader(
+      path => this.readSafe(path),
+      authoredContent,
+      structuralFiles,
+      prefixKeys(contentModelFiles, this.contentModelPath),
+      readme === null ? {} : { 'README.md': readme },
+    );
     if (nodemapRaw !== null) {
       // Nodemap glob expansion uses `files` independent of `includeFileTree` (which only controls
       // whether `RepoData.tree` itself is exposed to the loader).
@@ -223,7 +236,7 @@ export class FileSystemSource implements RepoSource {
       const collected = await collectNodemapData(
         nodemapRaw,
         files,
-        path => this.readSafe(path),
+        readForAccess,
         dir => this.listNodemapDir(dir),
         mapping?.toPhysical,
         mapping?.toLogical,
@@ -233,7 +246,10 @@ export class FileSystemSource implements RepoSource {
       unavailableNodemapPaths = collected.unavailableNodemapPaths;
     }
 
-    const themeFileRaw = await this.resolveThemeFileRaw();
+    const theme = await this.resolveThemeFile();
+    const inspected = await inspectListedMarkdown(tree, readForAccess);
+    unavailableNodemapPaths = [...new Set([...unavailableNodemapPaths, ...inspected.unavailablePaths])];
+    warnUnreadableMarkdown(unavailableNodemapPaths);
 
     return {
       repo: this.repo,
@@ -243,7 +259,8 @@ export class FileSystemSource implements RepoSource {
       nodemapRaw,
       ...(nodemapFiles !== undefined ? { nodemapFiles } : {}),
       ...(nodemapDirs !== undefined ? { nodemapDirs } : {}),
-      ...(unavailableNodemapPaths?.length ? { unavailableNodemapPaths } : {}),
+      ...(unavailableNodemapPaths.length ? { unavailableNodemapPaths } : {}),
+      ...(inspected.withheldPaths.length ? { withheldPaths: inspected.withheldPaths } : {}),
       listFiles,
       issues: [],
       pullRequests: [],
@@ -257,7 +274,8 @@ export class FileSystemSource implements RepoSource {
       structuredNodeMapRaw,
       contentModel,
       readme,
-      themeFileRaw,
+      themeFileRaw: theme?.raw ?? null,
+      ...(theme ? { themeFilePath: theme.path } : {}),
     };
   }
 
@@ -307,7 +325,7 @@ export class FileSystemSource implements RepoSource {
    * `null` when no `themesFile` is configured, the config can't be parsed, the
    * path escapes the repo root, or the file is missing — a safe no-op.
    */
-  private async resolveThemeFileRaw(): Promise<string | null> {
+  private async resolveThemeFile(): Promise<{ path: string; raw: string } | null> {
     const configRaw = await this.readConfigRaw();
     if (!configRaw) return null;
 
@@ -326,7 +344,9 @@ export class FileSystemSource implements RepoSource {
     const rel = relative(this.rootDir, abs);
     if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null;
 
-    return this.readSafe(rel.split(sep).join('/'));
+    const path = rel.split(sep).join('/');
+    const raw = await this.readSafe(path);
+    return raw === null ? null : { path, raw };
   }
 
   /**

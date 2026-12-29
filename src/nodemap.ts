@@ -12,6 +12,7 @@ import type { KBNode, DisplayMode, NodeSource, Connection } from '@anokye-labs/k
 import { isDocumentWithheld, isMarkdownDocument, splitIntoSections } from './parser';
 import type { GHTreeItem } from './github-types';
 import { normalizeRepoPath } from './withheld';
+import { mapBounded } from './sources/inspect-markdown';
 
 // ── nodemap.yaml schema ─────────────────────────────────────
 // These describe the shape of a `nodemap.yaml` config file. They are
@@ -156,7 +157,7 @@ async function processSingleFile(
   displayPath: (path: string) => string = path => path,
   toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
-  const filePath = toPhysicalPath(entry.file!);
+  const filePath = toPhysicalPath(normalizeRepoPath(entry.file!));
   const content = await readFile(filePath);
   if (content === null) return [];
 
@@ -199,7 +200,7 @@ async function processMerge(
   displayPath: (path: string) => string = path => path,
   toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
-  const files = entry.files!.map(toPhysicalPath);
+  const files = entry.files!.map(file => toPhysicalPath(normalizeRepoPath(file)));
   const parts: string[] = [];
 
   for (const filePath of files) {
@@ -528,6 +529,12 @@ export async function loadNodeMap(
   const map = yaml.parse(nodemapRaw) as NodeMap;
   if (!map?.nodes?.length) return [];
 
+  // Nodemap nodes carry no access label, so a withheld file is read as missing.
+  const readVisible = async (path: string): Promise<string | null> => {
+    const content = await readFile(path);
+    return content !== null && isDocumentWithheld(path, content) ? null : content;
+  };
+
   const allNodes: KBNode[] = [];
   const entryNodeIds = new Map<string, string[]>();
 
@@ -535,11 +542,11 @@ export async function loadNodeMap(
     let nodes: KBNode[] = [];
 
     if (entry.file) {
-      nodes = await processSingleFile(entry, readFile, displayPath, toPhysicalPath);
+      nodes = await processSingleFile(entry, readVisible, displayPath, toPhysicalPath);
     } else if (entry.files) {
-      nodes = await processMerge(entry, readFile, displayPath, toPhysicalPath);
+      nodes = await processMerge(entry, readVisible, displayPath, toPhysicalPath);
     } else if (entry.glob && entry.each === 'file') {
-      nodes = await processGlob(entry, readFile, listFiles, displayPath);
+      nodes = await processGlob(entry, readVisible, listFiles, displayPath);
     } else if (entry.directory) {
       nodes = await processDirectory(entry, listDirectory, displayPath, toPhysicalPath);
     }
@@ -618,12 +625,12 @@ export async function collectNodemapData(
 
   for (const entry of map.nodes) {
     if (entry.file) {
-      const path = toPhysicalPath(entry.file);
+      const path = toPhysicalPath(normalizeRepoPath(entry.file));
       await collectFile(path);
     }
     if (entry.files) {
       for (const f of entry.files) {
-        const path = toPhysicalPath(f);
+        const path = toPhysicalPath(normalizeRepoPath(f));
         await collectFile(path);
       }
     }
@@ -636,11 +643,13 @@ export async function collectNodemapData(
       const dir = toPhysicalPath(entry.directory);
       const items = await listDirectory(dir);
       nodemapDirs[dir] = items;
-      for (const item of items) {
-        if (item.type !== 'blob' || !isMarkdownDocument(item.path)) continue;
-        const path = normalizeRepoPath(item.path);
-        if (nodemapFiles[path] !== undefined) continue;
-        const content = await readFile(path);
+      const unread = items
+        .filter(item => item.type === 'blob' && isMarkdownDocument(item.path))
+        .map(item => normalizeRepoPath(item.path))
+        .filter(path => nodemapFiles[path] === undefined);
+      const contents = await mapBounded(unread, readFile);
+      for (const [index, path] of unread.entries()) {
+        const content = contents[index]!;
         if (content === null) {
           unavailableNodemapPaths.add(path);
         } else {
