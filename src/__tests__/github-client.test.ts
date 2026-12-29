@@ -140,6 +140,18 @@ describe('fetchTree', () => {
     expect(items.every((i: { path: string }) => i.path.startsWith('src/'))).toBe(true);
   });
 
+  it('encodes branch names in tree requests', async () => {
+    fetchMock.mockImplementation(() => mockFetchSuccess({ tree: [], truncated: false }));
+    const branchSource = { ...source, branch: 'fix/#12' };
+
+    await github.fetchRecursiveTree(branchSource);
+    await github.fetchTree(branchSource, 'src');
+
+    for (const [url] of fetchMock.mock.calls) {
+      expect(url).toContain('/git/trees/fix/%2312?recursive=1');
+    }
+  });
+
   it('isolates cached file contents and commits by branch', async () => {
     const cache = new MemoryCacheStore();
     const feature = { ...source, branch: 'feature' };

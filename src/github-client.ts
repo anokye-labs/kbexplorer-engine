@@ -179,6 +179,12 @@ export async function fetchFile(source: SourceConfig, path: string, env?: Engine
   return decoded;
 }
 
+/** Encodes `#`, `?` and the like, keeping the `/` in names such as `fix/x`. */
+function treeUrl(source: SourceConfig, branch: string): string {
+  const ref = branch.split('/').map(encodeURIComponent).join('/');
+  return `/repos/${source.owner}/${source.repo}/git/trees/${ref}?recursive=1`;
+}
+
 /**
  * The recursive tree, plus whether it is known to list every path: GitHub
  * truncates very large repositories.
@@ -195,7 +201,7 @@ export async function fetchRecursiveTree(
   if (hit !== undefined) return { items: hit, complete: cache?.get<boolean>(completeKey) === true };
 
   const { data } = await ghFetch<{ tree: GHTreeItem[]; truncated?: boolean }>(
-    `/repos/${source.owner}/${source.repo}/git/trees/${branch}?recursive=1`,
+    treeUrl(source, branch),
     env,
   );
 
@@ -215,7 +221,7 @@ export async function fetchTree(source: SourceConfig, path?: string, env?: Engin
   if (!path) return (await fetchRecursiveTree(source, env, cache)).items;
 
   const { data } = await ghFetch<{ tree: GHTreeItem[] }>(
-    `/repos/${source.owner}/${source.repo}/git/trees/${branch}?recursive=1`,
+    treeUrl(source, branch),
     env,
   );
 
