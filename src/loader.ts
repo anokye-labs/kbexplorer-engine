@@ -25,22 +25,55 @@ import type { EngineEnv } from './env';
 import { buildProviderResultCacheKey } from './store/fingerprint';
 import type { SqliteByteStore } from './store/sqlite-runtime';
 import type { FileTreeOptions } from './parser';
+import { planPathMapping, type PathMapping } from './path-mapping';
+import { globToRegex } from './glob';
+import { DEFAULT_TRANSFORMS } from './transforms';
 
 /** Build + register the provider pipeline from a normalized {@link RepoData} bundle. */
 export function registerProviders(
-  registry: ProviderRegistry, data: RepoData, options: { fileTree?: FileTreeOptions } = {},
+  registry: ProviderRegistry,
+  data: RepoData,
+  options: {
+    fileTree?: FileTreeOptions;
+    toLogicalPath?: (path: string) => string;
+    toPhysicalPath?: (path: string) => string;
+  } = {},
 ): void {
   if (data.tree.length > 0) {
-    registry.register(new FilesProvider(data.tree, data.repo, undefined, options.fileTree));
+    registry.register(new FilesProvider(
+      data.tree, data.repo, undefined, options.fileTree, options.toPhysicalPath,
+    ));
   }
 
   if (Object.keys(data.authoredContent).length > 0 || data.nodemapRaw) {
+    const inventory = data.pathMappingTree ?? data.tree;
+    const toLogicalPath = options.toLogicalPath;
+    const sourceListFiles = data.listFiles;
+    // Sources list physical paths; a nodemap glob may also use the logical spelling.
+    const listFiles = toLogicalPath && sourceListFiles
+      ? async (pattern: string) => {
+        const regex = globToRegex(pattern);
+        const listed = new Set(await sourceListFiles(pattern));
+        const matched = inventory
+          .filter(item => item.type === 'blob' &&
+            (listed.has(item.path) || regex.test(toLogicalPath(item.path))))
+          .map(item => item.path);
+        return [...new Set([...matched, ...listed])];
+      }
+      : sourceListFiles;
     registry.register(new AuthoredProvider(
       data.authoredContent,
       data.nodemapRaw,
       data.nodemapFiles,
       data.nodemapDirs,
-      data.listFiles,
+      listFiles,
+      toLogicalPath,
+      options.toPhysicalPath,
+      toLogicalPath
+        ? new Set(inventory
+          .filter(item => item.type === 'blob')
+          .map(item => toLogicalPath(item.path)))
+        : undefined,
     ));
   }
 
@@ -48,7 +81,7 @@ export function registerProviders(
   // ingested into rich-md nodes (data.richMarkdown.blocks) by the published
   // provider's pure `./lib`; AuthoredProvider skips these (no double-emit).
   if (Object.keys(data.authoredContent).length > 0) {
-    registry.register(new AuthoredRichMarkdownProvider(data.authoredContent));
+    registry.register(new AuthoredRichMarkdownProvider(data.authoredContent, options.toLogicalPath));
   }
 
   const workPRs = data.pullRequests.map(pr => ({
@@ -85,7 +118,9 @@ export function registerProviders(
   ));
 
   if (Object.keys(data.structuralFiles).length > 0) {
-    registry.register(new StructuralProvider(data.structuralFiles, data.structuredNodeMapRaw));
+    registry.register(new StructuralProvider(
+      data.structuralFiles, data.structuredNodeMapRaw, undefined, options.toLogicalPath,
+    ));
   }
 
   registry.register(new ContentModelProvider(data.contentModel));
@@ -114,6 +149,11 @@ export interface LoadKnowledgeBaseOptions {
   /** Optional file-tree grouping; omitted preserves the legacy two-level depth. */
   fileTree?: FileTreeOptions;
   /**
+   * Physical → logical path prefixes, so a relocated project keeps its graph
+   * ids and references. Source paths stay physical. See {@link PathMapping}.
+   */
+  pathMappings?: PathMapping[];
+  /**
    * The source to load from. When omitted, a {@link GitHubApiSource} is built
    * from `config.source`. Supply a {@link ManifestSource}, `FileSystemSource`,
    * or any custom {@link RepoSource} to load from elsewhere.
@@ -130,6 +170,7 @@ export interface LoadKnowledgeBaseOptions {
 
 type PositionalOptions = {
   fileTree?: FileTreeOptions;
+  pathMappings?: PathMapping[];
   importBaseUrl?: string | URL;
   graphStore?: {
     byteStore?: SqliteByteStore;
@@ -166,6 +207,7 @@ export async function loadKnowledgeBase(
 
   const positionalOptions: PositionalOptions = {};
   if (options.fileTree !== undefined) positionalOptions.fileTree = options.fileTree;
+  if (options.pathMappings !== undefined) positionalOptions.pathMappings = options.pathMappings;
   if (options.importBaseUrl !== undefined) positionalOptions.importBaseUrl = options.importBaseUrl;
   if (options.graphStore !== undefined) positionalOptions.graphStore = options.graphStore;
 
@@ -199,10 +241,35 @@ async function loadFromSource(
   env?: EngineEnv,
   options?: PositionalOptions,
 ): Promise<{ graph: KBGraph; config: KBConfig }> {
-  const data = await source.getRepoData();
+  if (options?.pathMappings) planPathMapping(options.pathMappings, []);
+  const data = await source.getRepoData(
+    options?.pathMappings ? { pathMappings: options.pathMappings } : undefined,
+  );
+
+  const mapping = planPathMapping(options?.pathMappings, data.pathMappingTree ?? data.tree);
+  const transforms = mapping ? [...DEFAULT_TRANSFORMS, mapping.transform] : DEFAULT_TRANSFORMS;
+  const transformContext = {
+    readme: data.readme,
+    ...(mapping ? { toPhysicalPath: mapping.toPhysical } : {}),
+  };
 
   const registry = new ProviderRegistry();
-  registerProviders(registry, data, options);
+  registerProviders(
+    registry,
+    mapping
+      ? {
+          ...data,
+          tree: data.tree.map(item => ({ ...item, path: mapping.toLogical(item.path) })),
+          // Keep the physical inventory for sources that only supply `tree`.
+          pathMappingTree: data.pathMappingTree ?? data.tree,
+        }
+      : data,
+    {
+      ...(options?.fileTree ? { fileTree: options.fileTree } : {}),
+      ...(mapping ? { toLogicalPath: mapping.toLogical } : {}),
+      ...(mapping ? { toPhysicalPath: mapping.toPhysical } : {}),
+    },
+  );
 
   // External providers declared in config (local-ES-module first; F5).
   if (config.providers && config.providers.length > 0) {
@@ -227,14 +294,17 @@ async function loadFromSource(
     const graph = await orchestrateWithProviderResultStore(
       registry,
       config,
-      { readme: data.readme },
+      transformContext,
       store,
       (providerId, previousContentHash) =>
-        buildProviderResultCacheKey(source, config, data, providerId, previousContentHash, options?.fileTree),
+        buildProviderResultCacheKey(
+          source, config, data, providerId, previousContentHash, options?.fileTree, options?.pathMappings,
+        ),
+      transforms,
     );
     return { graph, config };
   }
 
-  const graph = await orchestrateWithTransforms(registry, config, { readme: data.readme });
+  const graph = await orchestrateWithTransforms(registry, config, transformContext, transforms);
   return { graph, config };
 }

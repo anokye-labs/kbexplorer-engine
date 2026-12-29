@@ -49,8 +49,10 @@ import { loadConfig } from '../parser';
 import type { ContentModelSource } from '../content-model';
 import { hasExplicitStructuredContentPath, resolveStructuredContentPath } from '../structured-content';
 import { collectNodemapData } from '../nodemap';
+import { globToRegex } from '../glob';
 import type { EngineEnv } from '../env';
-import type { RepoData, RepoSource, RepoPullRequest, RepoMetadata } from './repo-data';
+import type { RepoData, RepoSource, RepoSourceOptions, RepoPullRequest, RepoMetadata } from './repo-data';
+import { planPathMapping, toLogicalPath } from '../path-mapping';
 
 export type ResolutionPreset = 'summary' | 'standard' | 'full';
 
@@ -81,8 +83,10 @@ type RepoFiles = Pick<
 >;
 
 /** Whether a repo path is a `.github` structural artifact or a CODEOWNERS file. */
-function isStructuralPath(path: string): boolean {
-  return path.startsWith('.github/') || /(^|\/)CODEOWNERS$/.test(path);
+function isStructuralPath(path: string, mappings?: RepoSourceOptions['pathMappings']): boolean {
+  const isStructural = (candidate: string) =>
+    candidate.startsWith('.github/') || /(^|\/)CODEOWNERS$/.test(candidate);
+  return isStructural(path) || (!!mappings?.length && isStructural(toLogicalPath(path, mappings)));
 }
 
 /** Skip oversized `.github` blobs (mirrors the local manifest cap). */
@@ -167,20 +171,81 @@ export class GitHubApiSource implements RepoSource {
     return (await this.fetch()).themeFileRaw;
   }
 
-  async getRepoData(): Promise<RepoData> {
+  async getRepoData(options?: RepoSourceOptions): Promise<RepoData> {
     const data = await this.fetch();
+    const authoredContent = { ...data.authoredContent };
+    const structuralFiles = { ...data.structuralFiles };
+    const mappings = options?.pathMappings;
+    const mapping = mappings?.length ? planPathMapping(mappings, data.tree) : undefined;
+    let nodemapFiles = data.nodemapFiles;
+    let nodemapDirs = data.nodemapDirs;
+    if (mappings?.length) {
+      const configuredContentPath = data.config.source.path?.replace(/^\/+|\/+$/g, '');
+      if (configuredContentPath) {
+        const contentPrefix = `${configuredContentPath}/`;
+        const authoredPaths = data.tree
+          .filter(item =>
+            item.type === 'blob' &&
+            item.path.endsWith('.md') &&
+            toLogicalPath(item.path, mappings).startsWith(contentPrefix) &&
+            authoredContent[item.path] === undefined,
+          )
+          .map(item => item.path);
+        const files = await fetchFiles(this.source, authoredPaths, this.env, this.cache);
+        for (const [path, content] of files) authoredContent[path] = content;
+      }
+
+      if (data.nodemapRaw && mapping) {
+        const collected = await collectNodemapData(
+          data.nodemapRaw,
+          data.tree,
+          async path =>
+            data.nodemapFiles[path] ??
+            await fetchFile(this.source, path, this.env, this.cache).catch(() => null),
+          async dir => data.nodemapDirs[dir] ?? await this.listNodemapDirFromTree(data.tree, dir),
+          mapping.toPhysical,
+          mapping.toLogical,
+        );
+        nodemapFiles = collected.nodemapFiles;
+        nodemapDirs = collected.nodemapDirs;
+      }
+
+      const structuralPaths = data.tree
+        .filter(item =>
+          item.type === 'blob' &&
+          isStructuralPath(item.path, mappings) &&
+          !(typeof item.size === 'number' && item.size > MAX_STRUCTURAL_FILE_SIZE) &&
+          structuralFiles[item.path] === undefined,
+        )
+        .map(item => item.path);
+      if (structuralPaths.length > 0) {
+        try {
+          const files = await fetchFiles(this.source, structuralPaths, this.env, this.cache);
+          for (const [path, content] of files) {
+            if (content.length <= MAX_STRUCTURAL_FILE_SIZE) structuralFiles[path] = content;
+          }
+        } catch {
+          // A relocated structural file can be absent or inaccessible.
+        }
+      }
+    }
     return {
       repo: this.source.repo,
       tree: data.tree,
-      authoredContent: data.authoredContent,
+      authoredContent,
       nodemapRaw: data.nodemapRaw,
       // `nodemapFiles`/`nodemapDirs` are omitted (rather than assigned empty
       // objects) when there's nothing to report — this package enables
       // exactOptionalPropertyTypes, and the loader/manifest convention is to
       // leave optional fields unset rather than emit noisy `{}`.
-      ...(Object.keys(data.nodemapFiles).length > 0 ? { nodemapFiles: data.nodemapFiles } : {}),
-      ...(Object.keys(data.nodemapDirs).length > 0 ? { nodemapDirs: data.nodemapDirs } : {}),
-      listFiles: async () => [],
+      ...(Object.keys(nodemapFiles).length > 0 ? { nodemapFiles } : {}),
+      ...(Object.keys(nodemapDirs).length > 0 ? { nodemapDirs } : {}),
+      listFiles: mappings?.length
+        ? async pattern => {
+          const matches = globToRegex(pattern);
+          return data.tree.filter(item => item.type === 'blob' && matches.test(item.path)).map(item => item.path);
+        }
+        : async () => [],
       issues: data.issues,
       // Reproduce the former remote shaping: no head_branch (so WorkProvider
       // emits no branch connections), user/assignees retained for people.
@@ -206,7 +271,7 @@ export class GitHubApiSource implements RepoSource {
       branches: data.branches,
       repoMetadata: data.repoMetadata,
       releases: data.releases,
-      structuralFiles: data.structuralFiles,
+      structuralFiles,
       structuredNodeMapRaw: data.structuredNodeMapRaw,
       contentModel: data.contentModel ?? null,
       readme: data.readme,
@@ -478,7 +543,8 @@ export class GitHubApiSource implements RepoSource {
    * dotfile-named children, mirroring the local source's `listNodemapDir`.
    */
   private listNodemapDirFromTree(tree: GHTreeItem[], dir: string): Promise<GHTreeItem[]> {
-    const prefix = `${dir}/`;
+    const normalized = dir.replace(/\/+$/, '');
+    const prefix = normalized ? `${normalized}/` : '';
     const out = tree.filter(item => {
       if (!item.path.startsWith(prefix)) return false;
       const rest = item.path.slice(prefix.length);

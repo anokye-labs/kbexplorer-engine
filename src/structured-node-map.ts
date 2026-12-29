@@ -198,9 +198,10 @@ export function matchRule(
   file: StructuredFile,
   data: Record<string, unknown> | unknown[],
   map: StructuredNodeMap,
+  pathAliases: string[] = [],
 ): NodeMapRule | undefined {
   for (const rule of map.rules ?? []) {
-    if (!matchesAnyGlob(file.path, rule.glob)) continue;
+    if (![file.path, ...pathAliases].some(path => matchesAnyGlob(path, rule.glob))) continue;
     if (rule.shape?.length) {
       if (!isPlainObject(data)) continue;
       const hasAll = rule.shape.every(k => k in data);
@@ -357,11 +358,12 @@ export function applyStructuredNodeMap(
   file: StructuredFile,
   map: StructuredNodeMap | null | undefined,
   options?: ApplyOptions,
+  pathAliases: string[] = [],
 ): KBNode | null {
   const parsed = parseStructuredContent(file);
   if (!parsed) return null;
 
-  const rule = map ? matchRule(file, parsed.data, map) : undefined;
+  const rule = map ? matchRule(file, parsed.data, map, pathAliases) : undefined;
   if (rule) return buildMappedNode(file, parsed.data, rule, options);
   return inferStructuredNode(file, parsed, options);
 }

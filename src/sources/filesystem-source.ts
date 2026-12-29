@@ -22,7 +22,8 @@ import type { GHTreeItem } from '../github-types';
 import type { ContentModelSource } from '../content-model';
 import { globToRegex } from '../glob';
 import { collectNodemapData } from '../nodemap';
-import type { RepoData, RepoSource } from './repo-data';
+import type { RepoData, RepoSource, RepoSourceOptions } from './repo-data';
+import { planPathMapping, toLogicalPath } from '../path-mapping';
 
 /** Options controlling how a {@link FileSystemSource} interprets a directory. */
 export interface FileSystemSourceOptions {
@@ -36,6 +37,7 @@ export interface FileSystemSourceOptions {
    * content nodes. Defaults to `'content'`. Pass `''` (or `'.'`) to treat
    * **top-level** `.md` files in the root itself as authored content (the
    * legacy root-scan convention) — `README.md` still stays the repo readme.
+   * With path mappings, either the physical or logical path may match.
    */
   contentPath?: string;
   /**
@@ -88,8 +90,10 @@ const ALWAYS_IGNORE = new Set(['.git', 'node_modules', 'dist']);
 const MAX_STRUCTURAL_FILE_SIZE = 256 * 1024;
 
 /** Whether a repo-relative path is a `.github` structural artifact or CODEOWNERS. */
-function isStructuralPath(path: string): boolean {
-  return path.startsWith('.github/') || /(^|\/)CODEOWNERS$/.test(path);
+function isStructuralPath(path: string, mappings?: RepoSourceOptions['pathMappings']): boolean {
+  const isStructural = (candidate: string) =>
+    candidate.startsWith('.github/') || /(^|\/)CODEOWNERS$/.test(candidate);
+  return isStructural(path) || (!!mappings?.length && isStructural(toLogicalPath(path, mappings)));
 }
 
 export class FileSystemSource implements RepoSource {
@@ -108,7 +112,7 @@ export class FileSystemSource implements RepoSource {
   private readonly readFileOverride: FileSystemSourceOptions['readFile'];
   private readonly listDirOverride: FileSystemSourceOptions['listDir'];
 
-  private cache: Promise<RepoData> | null = null;
+  private readonly cache = new Map<string, Promise<RepoData>>();
 
   constructor(rootDir: string, options: FileSystemSourceOptions = {}) {
     this.rootDir = resolve(rootDir);
@@ -122,12 +126,18 @@ export class FileSystemSource implements RepoSource {
     this.listDirOverride = options.listDir;
   }
 
-  async getRepoData(): Promise<RepoData> {
-    if (!this.cache) this.cache = this.readRepoData();
-    return this.cache;
+  async getRepoData(options?: RepoSourceOptions): Promise<RepoData> {
+    const mappings = options?.pathMappings;
+    const cacheKey = JSON.stringify(mappings ?? []);
+    let cached = this.cache.get(cacheKey);
+    if (!cached) {
+      cached = this.readRepoData(mappings);
+      this.cache.set(cacheKey, cached);
+    }
+    return cached;
   }
 
-  private async readRepoData(): Promise<RepoData> {
+  private async readRepoData(mappings?: RepoSourceOptions['pathMappings']): Promise<RepoData> {
     const files = this.suppliedTree ?? await this.walk();
     if (this.suppliedTree) {
       for (const { path } of files) {
@@ -157,16 +167,19 @@ export class FileSystemSource implements RepoSource {
     for (const file of files) {
       if (file.type !== 'blob') continue;
 
+      const logicalPath = toLogicalPath(file.path, mappings ?? []);
       const isAuthoredMd =
         file.path.endsWith('.md') &&
         file.path !== 'README.md' &&
-        (rootScan ? !file.path.includes('/') : file.path.startsWith(contentPrefix));
+        (rootScan
+          ? !file.path.includes('/') || !logicalPath.includes('/')
+          : file.path.startsWith(contentPrefix) || logicalPath.startsWith(contentPrefix));
       if (isAuthoredMd) {
         authoredContent[file.path] = await this.read(file.path);
         continue;
       }
 
-      if (isStructuralPath(file.path) && (file.size ?? 0) <= MAX_STRUCTURAL_FILE_SIZE) {
+      if (isStructuralPath(file.path, mappings) && (file.size ?? 0) <= MAX_STRUCTURAL_FILE_SIZE) {
         const content = await this.read(file.path);
         if (content.length <= MAX_STRUCTURAL_FILE_SIZE) structuralFiles[file.path] = content;
         continue;
@@ -205,11 +218,14 @@ export class FileSystemSource implements RepoSource {
     if (nodemapRaw !== null) {
       // Nodemap glob expansion uses `files` independent of `includeFileTree` (which only controls
       // whether `RepoData.tree` itself is exposed to the loader).
+      const mapping = mappings?.length ? planPathMapping(mappings, files) : undefined;
       const collected = await collectNodemapData(
         nodemapRaw,
         files,
         path => this.readSafe(path),
         dir => this.listNodemapDir(dir),
+        mapping?.toPhysical,
+        mapping?.toLogical,
       );
       nodemapFiles = collected.nodemapFiles;
       nodemapDirs = collected.nodemapDirs;
@@ -220,6 +236,7 @@ export class FileSystemSource implements RepoSource {
     return {
       repo: this.repo,
       tree,
+      pathMappingTree: files,
       authoredContent,
       nodemapRaw,
       ...(nodemapFiles !== undefined ? { nodemapFiles } : {}),
