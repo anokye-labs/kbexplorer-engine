@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { AuthoredRichMarkdownProvider } from '../../providers/authored-rich-markdown-provider';
+import { ingestRichMarkdown } from '@anokye-labs/kbexplorer-provider-rich-markdown/lib';
+import { AuthoredRichMarkdownProvider, adaptIngestedNode } from '../../providers/authored-rich-markdown-provider';
 import { AuthoredProvider } from '../../providers/authored-provider';
 import type { KBConfig, KBNode } from '@anokye-labs/kbexplorer-core';
 import { DEFAULT_CONFIG } from '../../default-config';
+import { buildGraph } from '../../graph';
 
 // NOTE (slice 2/5 judgment call, revised): template's `views/rich-markdown` +
 // `views/diagram` are a `views/` directory — out of scope for this engine repo per
@@ -76,6 +78,45 @@ cluster: docs
 # Introduction
 
 Plain prose, no rich blocks.`;
+
+describe('adaptIngestedNode access', () => {
+  it('uses the original Markdown when upstream drops an access field', () => {
+    const raw = '---\nid: secret\ntags:\n- x\naccess: confidential\n---\nSecret';
+    const ingested = ingestRichMarkdown({ content: raw, path: 'content/secret.md' }).nodes[0]!;
+    expect(ingested.data.access).toBeUndefined();
+
+    const node = adaptIngestedNode(ingested);
+    expect(node.access).toEqual({ classification: 'confidential' });
+    expect(buildGraph([node], []).nodes).toHaveLength(0);
+  });
+
+  it.each([
+    ['access: &none null', undefined],
+    ['access: public', { classification: 'public' }],
+    ['', undefined],
+  ])('treats original Markdown as authoritative for %j', (frontmatter, expected) => {
+    const raw = `---\nid: subject\n${frontmatter}\n---\nBody`;
+    const ingested = ingestRichMarkdown({ content: raw, path: 'content/subject.md' }).nodes[0]!;
+    ingested.data.access = 'restricted';
+    expect(adaptIngestedNode(ingested).access).toEqual(expected);
+  });
+
+  it('withholds when original Markdown is unavailable, even if parsed frontmatter looks public', () => {
+    const ingested = ingestRichMarkdown({ content: plainDoc, path: 'content/intro.md' }).nodes[0]!;
+    ingested.data.access = 'public';
+    ingested.sourceFile!.raw = undefined as unknown as string;
+    expect(adaptIngestedNode(ingested).access).toEqual({ classification: 'unknown' });
+    delete ingested.sourceFile;
+    const node = adaptIngestedNode(ingested);
+    expect(node.access).toEqual({ classification: 'unknown' });
+    expect(buildGraph([node], []).nodes).toHaveLength(0);
+  });
+
+  it('accepts empty original Markdown as available', () => {
+    const ingested = ingestRichMarkdown({ content: '', path: 'content/empty.md' }).nodes[0]!;
+    expect(adaptIngestedNode(ingested).access).toBeUndefined();
+  });
+});
 
 describe('AuthoredRichMarkdownProvider', () => {
   it('ingests a rich-markdown authored doc into exactly one rich-md node', async () => {

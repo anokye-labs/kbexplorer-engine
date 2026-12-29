@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -151,6 +151,72 @@ describe('FileSystemSource', () => {
       readFile: async () => null,
     });
     await expect(missing.getRepoData()).rejects.toThrow('content/missing.md');
+    const vanished = new FileSystemSource(root, {
+      tree: [{ path: 'content/vanished.md', type: 'blob' }],
+      readFile: async () => {
+        throw Object.assign(new Error('file disappeared'), { code: 'ENOENT' });
+      },
+    });
+    await expect(vanished.getRepoData()).rejects.toThrow('file disappeared');
+  });
+
+  it('fails closed when an initially loaded Markdown file cannot be read', async () => {
+    const read = vi.fn(async (path: string) => {
+      if ([
+        'content/unreadable.md',
+        'README.md',
+        '.github/guide.md',
+        'content-model/guide.md',
+        'docs/not-initially-loaded.md',
+      ].includes(path)) throw new Error('permission denied');
+      return null;
+    });
+    const source = new FileSystemSource(root, {
+      tree: [
+        { path: 'content/unreadable.md', type: 'blob' },
+        { path: 'README.md', type: 'blob' },
+        { path: '.github/guide.md', type: 'blob' },
+        { path: 'content-model/guide.md', type: 'blob' },
+        { path: 'docs/not-initially-loaded.md', type: 'blob' },
+      ],
+      includeFileTree: false,
+      readFile: read,
+    });
+
+    const data = await source.getRepoData();
+
+    expect(data.tree).toEqual([]);
+    expect(data.authoredContent).toEqual({});
+    expect(data.readme).toBeNull();
+    expect(data.structuralFiles).toEqual({});
+    expect(data.contentModel).toBeNull();
+    expect(data.unavailableNodemapPaths).toEqual([
+      'content/unreadable.md',
+      'README.md',
+      '.github/guide.md',
+      'content-model/guide.md',
+    ]);
+    for (const path of [
+      'content/unreadable.md',
+      'README.md',
+      '.github/guide.md',
+      'content-model/guide.md',
+    ]) {
+      expect(read.mock.calls.filter(([readPath]) => readPath === path)).toHaveLength(1);
+    }
+    expect(read).not.toHaveBeenCalledWith('docs/not-initially-loaded.md');
+  });
+
+  it('does not swallow initial failures for non-Markdown tree files', async () => {
+    const source = new FileSystemSource(root, {
+      tree: [{ path: 'content-model/schema.yaml', type: 'blob' }],
+      readFile: async path => {
+        if (path === 'content-model/schema.yaml') throw new Error('permission denied');
+        return null;
+      },
+    });
+
+    await expect(source.getRepoData()).rejects.toThrow('permission denied');
   });
 
   it('rejects unsafe paths in a supplied tree', async () => {

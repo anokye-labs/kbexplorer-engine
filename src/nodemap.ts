@@ -569,6 +569,8 @@ export interface CollectedNodemapData {
   unavailableNodemapPaths: string[];
 }
 
+export type DirectoryMarkdownAccess = 'withheld' | 'unavailable' | 'public';
+
 /**
  * Expand a nodemap.yaml's `file`/`files`/`glob`(`each: file`)/`directory`
  * entries against a file tree + IO callbacks, producing the raw
@@ -589,6 +591,7 @@ export async function collectNodemapData(
   listDirectory: (dir: string) => Promise<GHTreeItem[]>,
   toPhysicalPath: (path: string) => string = path => path,
   toLogicalPath: (path: string) => string = path => path,
+  inspectDirectoryMarkdown?: (path: string) => Promise<DirectoryMarkdownAccess | undefined>,
 ): Promise<CollectedNodemapData> {
   let map: NodeMap;
   try {
@@ -649,8 +652,20 @@ export async function collectNodemapData(
         .filter(item => item.type === 'blob' && isMarkdownDocument(item.path))
         .map(item => normalizeRepoPath(item.path))
         .filter(path => nodemapFiles[path] === undefined);
-      const contents = await mapBounded(unread, readFile);
+      const access = inspectDirectoryMarkdown
+        ? await mapBounded(unread, inspectDirectoryMarkdown)
+        : unread.map(() => undefined);
+      const pathsToRead: string[] = [];
       for (const [index, path] of unread.entries()) {
+        if (access[index] === 'public') continue;
+        if (access[index] === 'unavailable') {
+          unavailableNodemapPaths.add(path);
+          continue;
+        }
+        pathsToRead.push(path);
+      }
+      const contents = await mapBounded(pathsToRead, readFile);
+      for (const [index, path] of pathsToRead.entries()) {
         const content = contents[index]!;
         if (content === null) {
           unavailableNodemapPaths.add(path);

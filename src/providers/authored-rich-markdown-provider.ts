@@ -32,10 +32,9 @@ import {
   type IngestedBlock,
 } from '@anokye-labs/kbexplorer-provider-rich-markdown/lib';
 import type { GraphProvider, ProviderResult } from '../providers';
-import type { KBConfig, KBNode, KBEdge } from '@anokye-labs/kbexplorer-core';
+import type { KBAccessLabel, KBConfig, KBNode, KBEdge } from '@anokye-labs/kbexplorer-core';
 import { assignIdentity } from '../identity';
 import { isRichAuthoredMarkdown } from './rich-markdown/detect';
-import { readAccessLabel } from '../access';
 import { readDocumentAccessLabel } from '../parser';
 
 const PROVIDER_ID = 'authored-rich-markdown';
@@ -100,8 +99,19 @@ function localIdOf(ingested: IngestedNode): string {
  * have had as plain authored content and merges with other representations of
  * the same content. The package's own `kg://` address remains available in the
  * package output; the template does not carry two competing schemes.
+ *
+ * Access is read from the original Markdown, not the package's incomplete
+ * frontmatter. Without the original, the node is withheld as `unknown`.
  */
 export function adaptIngestedNode(ingested: IngestedNode): KBNode {
+  const sourceFile = ingested.sourceFile;
+  const access = typeof sourceFile?.raw === 'string'
+    ? readDocumentAccessLabel(sourceFile.path, sourceFile.raw)
+    : { classification: 'unknown' };
+  return adaptNode(ingested, access);
+}
+
+function adaptNode(ingested: IngestedNode, access: KBAccessLabel | undefined): KBNode {
   const { richMarkdown: pkgRichMarkdown, ...frontmatter } = ingested.data;
   const blocks = (pkgRichMarkdown.blocks ?? []).map(toTemplateBlock);
   // Authored docs declare their cluster in frontmatter; the pure lib ignores it
@@ -142,9 +152,6 @@ export function adaptIngestedNode(ingested: IngestedNode): KBNode {
       '@id': node.identity ?? node.id,
     };
   }
-  // The package leaves the label in the frontmatter bag; the access gate only
-  // reads `node.access`.
-  const access = readAccessLabel(frontmatter.access);
   if (access) node.access = access;
   if (ingested.sourceFile != null) node.sourceFile = ingested.sourceFile;
 
@@ -190,15 +197,13 @@ export class AuthoredRichMarkdownProvider implements GraphProvider {
         // whether something is withheld.
         const access = readDocumentAccessLabel(path, raw);
         for (const ingested of fragment.nodes) {
-          const node = adaptIngestedNode(ingested);
+          const node = adaptNode(ingested, access);
           if (node.source.type === 'authored') {
             node.source = { ...node.source, file: path };
           } else if (node.source.type === 'file') {
             node.source = { ...node.source, path };
           }
           if (node.sourceFile) node.sourceFile = { ...node.sourceFile, path };
-          if (access) node.access = access;
-          else delete node.access;
           idRemap.set(ingested.id, node.id);
           adapted.push(node);
         }

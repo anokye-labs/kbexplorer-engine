@@ -22,9 +22,11 @@ import type { GHTreeItem } from '../github-types';
 import type { ContentModelSource } from '../content-model';
 import { globToRegex } from '../glob';
 import { createCachedReader, inspectListedMarkdown, warnUnreadableMarkdown } from './inspect-markdown';
+import { isMarkdownDocument } from '../parser';
 import { collectNodemapData } from '../nodemap';
 import type { RepoData, RepoSource, RepoSourceOptions } from './repo-data';
 import { planPathMapping, toLogicalPath } from '../path-mapping';
+import { normalizeRepoPath } from '../withheld';
 
 /** Options controlling how a {@link FileSystemSource} interprets a directory. */
 export interface FileSystemSourceOptions {
@@ -102,6 +104,13 @@ function isStructuralPath(path: string, mappings?: RepoSourceOptions['pathMappin
   return isStructural(path) || (!!mappings?.length && isStructural(toLogicalPath(path, mappings)));
 }
 
+function isMissingRequiredRead(error: unknown, path: string): boolean {
+  // A tree entry that no longer exists is a source inconsistency, not an
+  // access-check failure; preserve the required-read rejection contract.
+  if (error instanceof Error && error.message === `Unable to read file: ${path}`) return true;
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+}
+
 export class FileSystemSource implements RepoSource {
   readonly id = 'filesystem';
   readonly name = 'File System';
@@ -167,8 +176,18 @@ export class FileSystemSource implements RepoSource {
     const contentPrefix = rootScan ? '' : `${this.contentPath}/`;
     const contentModelPrefix = `${this.contentModelPath}/`;
     const contentModelFiles: Record<string, string> = {};
+    const initiallyUnreadableMarkdown = new Set<string>();
     let readme: string | null = null;
     let structuredNodeMapRaw: string | null = null;
+    const readInitialFile = async (path: string): Promise<string | null> => {
+      try {
+        return await this.read(path);
+      } catch (error) {
+        if (!isMarkdownDocument(path) || isMissingRequiredRead(error, path)) throw error;
+        initiallyUnreadableMarkdown.add(normalizeRepoPath(path));
+        return null;
+      }
+    };
 
     for (const file of files) {
       if (file.type !== 'blob') continue;
@@ -181,24 +200,26 @@ export class FileSystemSource implements RepoSource {
           ? !file.path.includes('/') || !logicalPath.includes('/')
           : file.path.startsWith(contentPrefix) || logicalPath.startsWith(contentPrefix));
       if (isAuthoredMd) {
-        authoredContent[file.path] = await this.read(file.path);
+        const content = await readInitialFile(file.path);
+        if (content !== null) authoredContent[file.path] = content;
         continue;
       }
 
       if (isStructuralPath(file.path, mappings) && (file.size ?? 0) <= MAX_STRUCTURAL_FILE_SIZE) {
-        const content = await this.read(file.path);
-        if (content.length <= MAX_STRUCTURAL_FILE_SIZE) structuralFiles[file.path] = content;
+        const content = await readInitialFile(file.path);
+        if (content !== null && content.length <= MAX_STRUCTURAL_FILE_SIZE) structuralFiles[file.path] = content;
         continue;
       }
 
       if (file.path.startsWith(contentModelPrefix)) {
         const relativePath = file.path.slice(contentModelPrefix.length);
-        contentModelFiles[relativePath] = await this.read(file.path);
+        const content = await readInitialFile(file.path);
+        if (content !== null) contentModelFiles[relativePath] = content;
         continue;
       }
 
       if (file.path === 'README.md') {
-        readme = await this.read(file.path);
+        readme = await readInitialFile(file.path);
         continue;
       }
 
@@ -222,13 +243,17 @@ export class FileSystemSource implements RepoSource {
     let nodemapFiles: Record<string, string> | undefined;
     let nodemapDirs: Record<string, GHTreeItem[]> | undefined;
     let unavailableNodemapPaths: string[] = [];
-    const readForAccess = createCachedReader(
+    const cachedReadForAccess = createCachedReader(
       path => this.readSafe(path),
       authoredContent,
       structuralFiles,
       prefixKeys(contentModelFiles, this.contentModelPath),
       readme === null ? {} : { 'README.md': readme },
     );
+    const readForAccess = (path: string): Promise<string | null> =>
+      initiallyUnreadableMarkdown.has(normalizeRepoPath(path))
+        ? Promise.resolve(null)
+        : cachedReadForAccess(path);
     if (nodemapRaw !== null) {
       // Nodemap glob expansion uses `files` independent of `includeFileTree` (which only controls
       // whether `RepoData.tree` itself is exposed to the loader).
@@ -247,8 +272,13 @@ export class FileSystemSource implements RepoSource {
     }
 
     const theme = await this.resolveThemeFile();
+    cachedReadForAccess.setCachingEnabled(false);
     const inspected = await inspectListedMarkdown(tree, readForAccess);
-    unavailableNodemapPaths = [...new Set([...unavailableNodemapPaths, ...inspected.unavailablePaths])];
+    unavailableNodemapPaths = [...new Set([
+      ...unavailableNodemapPaths,
+      ...initiallyUnreadableMarkdown,
+      ...inspected.unavailablePaths,
+    ])];
     warnUnreadableMarkdown(unavailableNodemapPaths);
 
     return {

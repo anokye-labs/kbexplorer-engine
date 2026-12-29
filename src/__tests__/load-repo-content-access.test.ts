@@ -35,4 +35,29 @@ describe('loadRepoContent tree visibility', () => {
     expect(output).not.toContain('docs/missing.md');
     expect(output).not.toContain('docs/large.md');
   });
+
+  it('does not fetch hidden top-level paths but still inspects nested dotfiles', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const json = (body: unknown) => new Response(JSON.stringify(body));
+      if (url.pathname.includes('/git/trees/')) {
+        return json({ tree: [
+          { path: '.github/private.md', type: 'blob' },
+          { path: '.secret.md', type: 'blob' },
+          { path: 'docs/.secret.md', type: 'blob' },
+        ] });
+      }
+      if (url.pathname.includes('/contents/docs/.secret.md')) {
+        return json({ content: Buffer.from('---\naccess: restricted\n---\nSecret').toString('base64') });
+      }
+      return new Response('', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const nodes = await loadRepoContent({ owner: 'acme', repo: 'demo' });
+    const urls = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls.some(url => url.includes('/contents/.github/'))).toBe(false);
+    expect(urls.some(url => url.includes('/contents/.secret.md'))).toBe(false);
+    expect(urls.some(url => url.includes('/contents/docs/.secret.md'))).toBe(true);
+    expect(JSON.stringify(nodes)).not.toContain('docs/.secret.md');
+  });
 });
