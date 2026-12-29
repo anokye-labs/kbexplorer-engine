@@ -595,13 +595,11 @@ export function treeToNodes(
 
     const dirPath = groupOf(item.path);
     if (dirPath) {
-      // Deeper grouping also emits real ancestors so containment has no dangling parents.
-      // A grouping root stands in for the repository root, so it and its ancestors
-      // are always emitted; below it, grouping behaves as it does at the top level.
+      // Deeper and rooted grouping emit real ancestors so containment stays connected.
       const root = rootOf(item.path);
-      const ancestorDepth = maxDepth > 2
+      const ancestorDepth = maxDepth > 2 || root
         ? dirPath.split('/').length - 1
-        : root ? Math.min(root.split('/').length, dirPath.split('/').length - 1) : 0;
+        : 0;
       for (let depth = 1; depth <= ancestorDepth; depth++) {
         const ancestor = parts.slice(0, depth).join('/');
         if (!dirs.has(ancestor)) dirs.set(ancestor, []);

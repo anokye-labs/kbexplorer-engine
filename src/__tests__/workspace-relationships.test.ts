@@ -286,6 +286,25 @@ describe('workspace-nested graph relationships', () => {
     expect(nodes.find(n => n.id === `file-${tree[1]!.path}`)?.parent).toBe('dir-apps/web-legacy');
   });
 
+  it('connects every ancestor of a nested-only rooted group without changing outside grouping', () => {
+    const tree = ['packages/app/src/components/Card.tsx', 'tools/deep/file.ts']
+      .map(path => ({ path, type: 'blob' as const, mode: '', sha: '', url: '' }));
+    const nodes = treeToNodes(tree, 'template', undefined, { groupingRoots: ['packages/app'] });
+    const graph = buildGraph(nodes, []);
+    const chain = [
+      'repo-root', 'dir-packages', 'dir-packages/app', 'dir-packages/app/src',
+      'dir-packages/app/src/components', 'file-packages/app/src/components/Card.tsx',
+    ];
+    for (let i = 1; i < chain.length; i++) {
+      expect(nodes.find(node => node.id === chain[i])?.parent).toBe(chain[i - 1]);
+      expect(graph.edges).toContainEqual(expect.objectContaining({
+        from: chain[i - 1], to: chain[i], type: 'contains',
+      }));
+    }
+    expect(nodes.some(node => node.id === 'dir-tools')).toBe(false);
+    expect(nodes.find(node => node.id === 'dir-tools/deep')?.parent).toBe('dir-tools');
+  });
+
   it.each(['', '/src', 'src/', 'a//b', './src', '../src', 'a\\b'])(
     'rejects invalid grouping root %j', root => {
       expect(() => treeToNodes([], 'template', undefined, { groupingRoots: [root] }))
