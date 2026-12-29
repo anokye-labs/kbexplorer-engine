@@ -95,6 +95,9 @@ export function buildGraph(
 /** Schemes whose addresses name something outside the graph. */
 const EXTERNAL_SCHEME_RE = /^(?:https?|ftp|file):/i;
 
+/** `urn:<namespace>:<body>` identities, which core's `isAddress` doesn't match. */
+const URN_RE = /^urn:/i;
+
 /**
  * Point connections that name their target by address at that node's id: the node
  * with that identity, else the node whose id is the address without its scheme
@@ -129,10 +132,13 @@ function resolveAddressedConnections(
       .find(body => nodeMap.has(body) || withheldIds.has(body));
   };
 
+  const needsResolving = ({ to }: { to: string }): boolean =>
+    !nodeMap.has(to) && (isAddress(to) || URN_RE.test(to) || idByIdentity.has(to));
+
   for (const node of nodes) {
-    if (!node.connections.some(conn => (isAddress(conn.to) || idByIdentity.has(conn.to)) && !nodeMap.has(conn.to))) continue;
+    if (!node.connections.some(needsResolving)) continue;
     node.connections = node.connections.map(conn => {
-      if ((!isAddress(conn.to) && !idByIdentity.has(conn.to)) || nodeMap.has(conn.to)) return conn;
+      if (!needsResolving(conn)) return conn;
       const id = withheldIds.has(conn.to) ? undefined : resolve(conn.to);
       if (id !== undefined && nodeMap.has(id)) return { ...conn, to: id };
       if (!EXTERNAL_SCHEME_RE.test(conn.to)) {

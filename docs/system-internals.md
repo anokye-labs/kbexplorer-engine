@@ -164,7 +164,7 @@ resolves it: first by node id, then by `identity`, then by the address without
 its scheme and the authorities set in `config.identity`. A withheld node keeps
 its id and identity: a connection to one is dropped rather than falling back to
 another node, unless a visible node shares that identity. Missing connection
-targets do not become edges; an address that names no node is logged with its
+targets do not become edges; an address or `urn:` identity that names no node is logged with its
 source, web and file URLs excepted. Cross-provider id collisions warn; nodes remain in the array
 while the id lookup used for edge resolution is last-wins. Cluster extraction
 uses only visible nodes, while graph assembly retains withheld identity ownership

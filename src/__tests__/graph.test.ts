@@ -95,7 +95,7 @@ describe('buildGraph', () => {
       ])).toContain('a>urn:content:target');
     });
 
-    it.each(['kg://missing', 'other://target', 'kg://docs/target'])('reports %s, which names no node', to => {
+    it.each(['kg://missing', 'other://target', 'kg://docs/target', 'urn:content:missing', 'URN:content:missing'])('reports %s, which names no node', to => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const nodes = [from(to), makeNode('target')];
       expect(buildGraph(nodes, clusters).edges.every(e => e.source === 'inferred')).toBe(true);
