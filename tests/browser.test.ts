@@ -69,7 +69,11 @@ describe('browser entrypoint', () => {
   });
 
   it('bundles the published browser entry and loads from a controlled API', async () => {
-    execFileSync('npm', ['run', 'build'], { stdio: 'pipe' });
+    execFileSync(
+      process.platform === 'win32' ? 'cmd.exe' : 'npm',
+      process.platform === 'win32' ? ['/d', '/s', '/c', 'npm run build'] : ['run', 'build'],
+      { stdio: 'pipe' },
+    );
     const result = await build({
       stdin: {
         contents: `import * as engine from '@anokye-labs/kbexplorer-engine/browser'; globalThis.engine = engine;`,
