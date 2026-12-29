@@ -73,12 +73,13 @@ interface FetchedData {
   nodemapRaw: string | null;
   nodemapFiles: Record<string, string>;
   nodemapDirs: Record<string, GHTreeItem[]>;
+  unavailableNodemapPaths: string[];
 }
 
 type RepoFiles = Pick<
   FetchedData,
   | 'tree' | 'authoredContent' | 'structuralFiles' | 'structuredNodeMapRaw'
-  | 'contentModel' | 'nodemapFiles' | 'nodemapDirs'
+  | 'contentModel' | 'nodemapFiles' | 'nodemapDirs' | 'unavailableNodemapPaths'
 >;
 
 /** Whether a repo path is a `.github` structural artifact or a CODEOWNERS file. */
@@ -171,6 +172,7 @@ export class GitHubApiSource implements RepoSource {
     const mapping = mappings?.length ? planPathMapping(mappings, data.tree) : undefined;
     let nodemapFiles = data.nodemapFiles;
     let nodemapDirs = data.nodemapDirs;
+    let unavailableNodemapPaths = data.unavailableNodemapPaths ?? [];
     if (mappings?.length) {
       const configuredContentPath = data.config.source.path?.replace(/^\/+|\/+$/g, '');
       if (configuredContentPath) {
@@ -200,6 +202,7 @@ export class GitHubApiSource implements RepoSource {
         );
         nodemapFiles = collected.nodemapFiles;
         nodemapDirs = collected.nodemapDirs;
+        unavailableNodemapPaths = collected.unavailableNodemapPaths;
       }
 
       const structuralPaths = data.tree
@@ -232,6 +235,7 @@ export class GitHubApiSource implements RepoSource {
       // leave optional fields unset rather than emit noisy `{}`.
       ...(Object.keys(nodemapFiles).length > 0 ? { nodemapFiles } : {}),
       ...(Object.keys(nodemapDirs).length > 0 ? { nodemapDirs } : {}),
+      ...(unavailableNodemapPaths.length > 0 ? { unavailableNodemapPaths } : {}),
       listFiles: mappings?.length
         ? async pattern => {
           const matches = globToRegex(pattern);
@@ -447,6 +451,7 @@ export class GitHubApiSource implements RepoSource {
     let contentModel: ContentModelSource | null = null;
     let nodemapFiles: Record<string, string> = {};
     let nodemapDirs: Record<string, GHTreeItem[]> = {};
+    let unavailableNodemapPaths: string[] = [];
 
     if (preset === 'standard' || preset === 'full') {
       const fullTree = await fetchTree(source, undefined, env, cache).catch(() => null);
@@ -506,13 +511,23 @@ export class GitHubApiSource implements RepoSource {
           );
           nodemapFiles = collected.nodemapFiles;
           nodemapDirs = collected.nodemapDirs;
+          unavailableNodemapPaths = collected.unavailableNodemapPaths;
         } catch {
           // Malformed nodemap.yaml — safe no-op.
         }
       }
     }
 
-    return { tree, authoredContent, structuralFiles, structuredNodeMapRaw, contentModel, nodemapFiles, nodemapDirs };
+    return {
+      tree,
+      authoredContent,
+      structuralFiles,
+      structuredNodeMapRaw,
+      contentModel,
+      nodemapFiles,
+      nodemapDirs,
+      unavailableNodemapPaths,
+    };
   }
 
   /**

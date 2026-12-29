@@ -74,6 +74,8 @@ export interface RepoData {
   nodemapRaw: string | null;
   nodemapFiles?: Record<string, string>;
   nodemapDirs?: Record<string, GHTreeItem[]>;
+  /** Listed Markdown paths whose access labels could not be read; fail closed. */
+  unavailableNodemapPaths?: string[];
   /** Glob lookup over authored/nodemap files (empty for sources without one). */
   listFiles: (pattern: string) => Promise<string[]>;
   issues: GHIssue[];

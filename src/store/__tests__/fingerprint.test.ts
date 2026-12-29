@@ -49,6 +49,31 @@ const data: RepoData = {
 };
 
 describe('graph store fingerprints', () => {
+  it('invalidates access-filtered providers when a known path becomes withheld', async () => {
+    const open = {
+      ...data,
+      authoredContent: { 'content/a.md': '---\naccess: public\n---\nOpen' },
+    };
+    const restricted = {
+      ...open,
+      authoredContent: { 'content/a.md': '---\naccess: restricted\n---\nOpen' },
+    };
+    for (const providerId of ['files', 'authored', 'authored-rich-markdown', 'structural', 'content-model', 'provider-pipeline']) {
+      const before = await buildProviderResultCacheKey(source, config, open, providerId);
+      const after = await buildProviderResultCacheKey(source, config, restricted, providerId);
+      expect(after.contentHash).not.toEqual(before.contentHash);
+    }
+    expect(await buildProviderResultCacheKey(source, config, open, 'work'))
+      .toEqual(await buildProviderResultCacheKey(source, config, restricted, 'work'));
+  });
+
+  it('invalidates rich-Markdown cache entries when a known path becomes unavailable', async () => {
+    const unavailable = { ...data, unavailableNodemapPaths: ['content/a.md'] };
+    const before = await buildProviderResultCacheKey(source, config, data, 'authored-rich-markdown');
+    const after = await buildProviderResultCacheKey(source, config, unavailable, 'authored-rich-markdown');
+    expect(after.contentHash).not.toEqual(before.contentHash);
+  });
+
   it('keys file grouping options without invalidating unrelated providers', async () => {
     for (const providerId of ['files', 'provider-pipeline']) {
       const before = await buildProviderResultCacheKey(source, config, data, providerId);

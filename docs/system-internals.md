@@ -167,7 +167,8 @@ another node, unless a visible node shares that identity. Missing connection
 targets do not become edges; an address that names no node is logged with its
 source, web and file URLs excepted. Cross-provider id collisions warn; nodes remain in the array
 while the id lookup used for edge resolution is last-wins. Cluster extraction
-precedes this filtering in the loader. The rule is core's default policy:
+uses only visible nodes, while graph assembly retains withheld identity ownership
+for connection resolution. The rule is core's default policy:
 confidential, restricted, unknown, private and unrecognized labels are withheld,
 as they are in the search index. [`buildManifest`](../src/sources/build-manifest.ts)
 applies the same rule and leaves withheld documents out of the manifest, unless

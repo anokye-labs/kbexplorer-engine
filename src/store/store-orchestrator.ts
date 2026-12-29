@@ -8,6 +8,7 @@ import type {
 } from '@anokye-labs/kbexplorer-core';
 import { extractClusters } from '../parser';
 import { buildGraph } from '../graph';
+import { filterAccessWithheld } from '../access';
 import type { ProviderRegistry, ProviderResult } from '../providers';
 import {
   applyTransforms,
@@ -70,7 +71,8 @@ export async function orchestrateWithProviderResultStore(
   }
 
   const transformed = applyTransforms(allNodes, ctx, transforms);
-  return buildGraph(transformed, extractClusters(transformed, config), config.identity);
+  const visibleNodes = filterAccessWithheld(transformed);
+  return buildGraph(transformed, extractClusters(visibleNodes, config), config.identity);
 }
 
 function dependencyFor(

@@ -24,10 +24,21 @@ export {
 } from '@anokye-labs/kbexplorer-core';
 
 /** Nothing was written: absent, blank, or a list or map with only blank values. */
-function isBlank(value: unknown): boolean {
+function isBlank(value: unknown, ancestors = new WeakSet<object>): boolean {
   if (value === undefined || value === null) return true;
   if (typeof value === 'string') return value.trim() === '';
-  return typeof value === 'object' && Object.values(value).every(isBlank);
+  if (typeof value !== 'object') return false;
+  if (ancestors.has(value)) return false;
+
+  ancestors.add(value);
+  for (const child of Object.values(value)) {
+    if (!isBlank(child, ancestors)) {
+      ancestors.delete(value);
+      return false;
+    }
+  }
+  ancestors.delete(value);
+  return true;
 }
 
 /**

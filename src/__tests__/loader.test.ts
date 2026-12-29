@@ -81,6 +81,22 @@ describe('loadKnowledgeBase', () => {
     expect(source.getRepoData).toHaveBeenCalledTimes(1)
   })
 
+  it('does not pass a withheld README to transforms', async () => {
+    const data = createRepoData();
+    data.readme = '---\naccess: restricted\n---\nprivate README';
+    const source = { getRepoData: vi.fn().mockResolvedValue(data) };
+    const config = { title: 'T', source: { owner: 'o', repo: 'r' } };
+
+    await loadKnowledgeBase(source as any, config as any);
+
+    expect(orchestrateWithTransformsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      config,
+      expect.objectContaining({ readme: null }),
+      expect.anything(),
+    );
+  });
+
   it('config-first form returns the bare graph and uses the supplied source', async () => {
     orchestrateWithTransformsMock.mockResolvedValue({ nodes: [{ id: 'y' }], edges: [] })
     const source = { getRepoData: vi.fn().mockResolvedValue(createRepoData()) }

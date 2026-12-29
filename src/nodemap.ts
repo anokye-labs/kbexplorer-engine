@@ -9,8 +9,9 @@
 import { renderSafeMarkdown } from './safe-markdown';
 import yaml from 'yaml';
 import type { KBNode, DisplayMode, NodeSource, Connection } from '@anokye-labs/kbexplorer-core';
-import { splitIntoSections } from './parser';
+import { isDocumentWithheld, splitIntoSections } from './parser';
 import type { GHTreeItem } from './github-types';
+import { normalizeRepoPath } from './withheld';
 
 // ── nodemap.yaml schema ─────────────────────────────────────
 // These describe the shape of a `nodemap.yaml` config file. They are
@@ -556,6 +557,7 @@ export async function loadNodeMap(
 export interface CollectedNodemapData {
   nodemapFiles: Record<string, string>;
   nodemapDirs: Record<string, GHTreeItem[]>;
+  unavailableNodemapPaths: string[];
 }
 
 /**
@@ -583,12 +585,24 @@ export async function collectNodemapData(
   try {
     map = yaml.parse(nodemapRaw) as NodeMap;
   } catch {
-    return { nodemapFiles: {}, nodemapDirs: {} };
+    return { nodemapFiles: {}, nodemapDirs: {}, unavailableNodemapPaths: [] };
   }
-  if (!map?.nodes?.length) return { nodemapFiles: {}, nodemapDirs: {} };
+  if (!map?.nodes?.length) return { nodemapFiles: {}, nodemapDirs: {}, unavailableNodemapPaths: [] };
 
   const nodemapFiles: Record<string, string> = {};
   const nodemapDirs: Record<string, GHTreeItem[]> = {};
+  const unavailableNodemapPaths = new Set<string>();
+
+  const collectFile = async (path: string): Promise<void> => {
+    const content = await readFile(path);
+    const normalized = normalizeRepoPath(path);
+    if (content !== null) {
+      nodemapFiles[path] = content;
+      unavailableNodemapPaths.delete(normalized);
+    } else if (/\.(?:md|mdx|markdown)$/i.test(normalized)) {
+      unavailableNodemapPaths.add(normalized);
+    }
+  };
 
   const expandGlob = (pattern: string, exclude?: string[]): string[] => {
     const regex = globToRegex(pattern);
@@ -605,27 +619,37 @@ export async function collectNodemapData(
   for (const entry of map.nodes) {
     if (entry.file) {
       const path = toPhysicalPath(entry.file);
-      const content = await readFile(path);
-      if (content !== null) nodemapFiles[path] = content;
+      await collectFile(path);
     }
     if (entry.files) {
       for (const f of entry.files) {
         const path = toPhysicalPath(f);
-        const content = await readFile(path);
-        if (content !== null) nodemapFiles[path] = content;
+        await collectFile(path);
       }
     }
     if (entry.glob && entry.each === 'file') {
       for (const match of expandGlob(entry.glob, entry.exclude)) {
-        const content = await readFile(match);
-        if (content !== null) nodemapFiles[match] = content;
+        await collectFile(match);
       }
     }
     if (entry.directory) {
       const dir = toPhysicalPath(entry.directory);
-      nodemapDirs[dir] = await listDirectory(dir);
+      const items = await listDirectory(dir);
+      nodemapDirs[dir] = items;
+      for (const item of items) {
+        if (item.type !== 'blob' || !/\.(?:md|mdx|markdown)$/i.test(item.path)) continue;
+        const path = normalizeRepoPath(item.path);
+        if (nodemapFiles[path] !== undefined) continue;
+        const content = await readFile(path);
+        if (content === null) {
+          unavailableNodemapPaths.add(path);
+        } else {
+          unavailableNodemapPaths.delete(path);
+          if (isDocumentWithheld(path, content)) nodemapFiles[path] = content;
+        }
+      }
     }
   }
 
-  return { nodemapFiles, nodemapDirs };
+  return { nodemapFiles, nodemapDirs, unavailableNodemapPaths: [...unavailableNodemapPaths] };
 }

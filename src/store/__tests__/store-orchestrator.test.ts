@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type {
   GraphStore,
   GraphStoreCacheKey,
@@ -102,6 +102,73 @@ function keyFor(providerId: string, digest = providerId): GraphStoreCacheKey {
 }
 
 describe('orchestrateWithProviderResultStore', () => {
+  it('retains withheld identity ownership while resolving configured addresses from cached nodes', async () => {
+    const registry = new ProviderRegistry();
+    registry.register(new CountingProvider());
+    const store = new MemoryGraphStore();
+    store.entries.set('counting:counting', {
+      key: keyFor('counting'),
+      value: {
+        nodes: [
+          { ...node('open'), connections: [
+            { to: 'kg://target', description: 'restricted target' },
+            { to: 'custom://docs/other', description: 'public target' },
+          ] },
+          { ...node('secret'), identity: 'kg://target', cluster: 'secret-project', access: { classification: 'restricted' } },
+          node('target'),
+          node('other'),
+        ],
+        edges: [],
+      },
+    });
+    const addressingConfig = { ...config, identity: { scheme: 'custom', authority: 'docs' } };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const graph = await orchestrateWithProviderResultStore(
+        registry, addressingConfig, { readme: null }, store, async providerId => keyFor(providerId), [],
+      );
+      expect(graph.nodes.find(n => n.id === 'open')?.connections.map(c => c.to)).toEqual(['kg://target', 'other']);
+      expect(graph.edges).toEqual(expect.arrayContaining([expect.objectContaining({ from: 'open', to: 'other', source: 'frontmatter' })]));
+      expect(graph.edges.some(e => e.from === 'open' && e.to === 'target' && e.source === 'frontmatter')).toBe(false);
+      expect(graph.clusters.map(c => c.id)).not.toContain('secret-project');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does not expose a withheld cached node cluster', async () => {
+    const provider = new CountingProvider();
+    const registry = new ProviderRegistry();
+    registry.register(provider);
+    const store = new MemoryGraphStore();
+    store.entries.set('counting:counting', {
+      key: keyFor('counting'),
+      value: {
+        nodes: [
+          {
+            ...node('secret-cache'),
+            cluster: 'secret-project',
+            access: { classification: 'restricted' },
+          },
+          node('open-cache'),
+        ],
+        edges: [],
+      },
+    });
+
+    const graph = await orchestrateWithProviderResultStore(
+      registry,
+      config,
+      { readme: null },
+      store,
+      async providerId => keyFor(providerId),
+    );
+
+    expect(provider.calls).toBe(0);
+    expect(graph.nodes.map(n => n.id)).toEqual(['open-cache']);
+    expect(graph.clusters.map(c => c.id)).not.toContain('secret-project');
+  });
+
   it('returns cached provider results without running providers', async () => {
     const provider = new CountingProvider();
     const registry = new ProviderRegistry();

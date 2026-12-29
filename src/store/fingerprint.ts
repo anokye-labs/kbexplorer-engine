@@ -6,6 +6,7 @@ import {
 import type { RepoData, RepoSource } from '../sources/repo-data';
 import type { FileTreeOptions } from '../parser';
 import type { PathMapping } from '../path-mapping';
+import { collectWithheldPaths } from '../withheld';
 
 // v10: nodes from external providers carry rendered content.
 // v9: rich-Markdown, custom and unreadable access labels are now withheld;
@@ -39,7 +40,12 @@ export function buildProviderResultCacheKey(
   fileTree?: FileTreeOptions,
   pathMappings?: PathMapping[],
 ): Promise<GraphStoreCacheKey> {
+  const withheldPaths = ['files', 'authored', 'authored-rich-markdown', 'structural', 'content-model', GRAPH_STORE_PROVIDER_ID]
+    .includes(providerId)
+    ? [...collectWithheldPaths(data)].sort()
+    : [];
   return contentHashFor({
+    ...(withheldPaths.length ? { withheldPaths } : {}),
     // Omitted when unused so existing cache keys stay valid.
     ...(pathMappings?.length
       ? {
