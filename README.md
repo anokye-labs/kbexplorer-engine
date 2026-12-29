@@ -123,6 +123,29 @@ shortestPath(graph, 'home', 'loader');           // string[] | null
   local directory into the same `RepoData` bundle a manifest yields (authored
   `content/`, `.github` structural files, `content-model/`, README).
 
+`FileSystemSource` can use a pinned file tree instead of walking the directory:
+
+```ts
+const source = new FileSystemSource('./my-kb', {
+  tree: [
+    { path: 'content', type: 'tree' },
+    { path: 'content/intro.md', type: 'blob' },
+  ],
+});
+```
+
+Paths are repo-relative and use `/`; include directory entries explicitly.
+The supplied tree controls ingestion, file resources, and nodemap glob
+expansion, even with `includeFileTree: false`. It is used in the supplied order
+without applying `ignore`. Reads still use disk by default, including optional
+nodemap, config and theme files outside the tree, and nodemap directory entries
+are listed from disk. To pin those too, provide `readFile(path)` (returning a
+string or `null`) and `listDir(dir)` (returning immediate repo-relative
+`{ path, type, size? }` entries). These callbacks replace disk access for their
+respective operations; a missing required tree file rejects loading. Optional
+reads treat errors as missing, while directory-listing errors propagate. The
+source caches the first result.
+
 ## Recipes
 
 Runnable examples of the scriptable API against an in-repo fixture live in

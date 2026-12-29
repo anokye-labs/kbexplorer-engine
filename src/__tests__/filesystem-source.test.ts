@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FileSystemSource } from '../sources/filesystem-source';
+import { buildManifest } from '../sources/build-manifest';
 import { loadKnowledgeBase } from '../loader';
 import { DEFAULT_CONFIG } from '../default-config';
 
@@ -75,6 +76,122 @@ describe('FileSystemSource', () => {
     const data = await source.getRepoData();
     const md = await data.listFiles('content/*.md');
     expect(md.sort()).toEqual(['content/alpha.md', 'content/beta.md']);
+  });
+
+  it('uses a supplied tree for ingestion, listing, and resources', async () => {
+    const tree = [
+      { path: 'content', type: 'tree' as const },
+      { path: 'content/alpha.md', type: 'blob' as const },
+    ];
+    const source = new FileSystemSource(root, { repo: 'acme/demo', tree });
+    const data = await source.getRepoData();
+
+    expect(data.tree).toEqual(tree);
+    expect(Object.keys(data.authoredContent)).toEqual(['content/alpha.md']);
+    expect(await data.listFiles('content/*.md')).toEqual(['content/alpha.md']);
+    expect((await source.retrieve({ kind: 'file' })).map(file => file.href))
+      .toEqual(['file://acme/demo/content/alpha.md']);
+    expect(data.readme).toBeNull();
+  });
+
+  it('keeps a generated manifest stable when an unrelated disk file is added', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kbe-fs-pinned-'));
+    try {
+      await writeFile(join(dir, 'first.ts'), 'export const first = 1;');
+      const options = { tree: [{ path: 'first.ts', type: 'blob' as const }] };
+      const before = await buildManifest(new FileSystemSource(dir, options), { generatedAt: 'fixed' });
+      await writeFile(join(dir, 'unrelated.ts'), 'export const unrelated = 1;');
+      const after = await buildManifest(new FileSystemSource(dir, options), { generatedAt: 'fixed' });
+      expect(after).toEqual(before);
+      expect(after.tree).toEqual(options.tree);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses supplied reads and directory listings for all snapshot data', async () => {
+    const files: Record<string, string> = {
+      'content/alpha.md': '# Virtual alpha',
+      'content-model/schema.yaml': 'kind: virtual',
+      '.github/CODEOWNERS': '* @virtual',
+      'README.md': '# Virtual readme',
+      'structured-node-map.yaml': 'nodes: []',
+      'nodemap.yaml': 'nodes:\n  - id: one\n    file: extra.ts\n  - id: all\n    glob: "src/*.ts"\n    each: file\n  - id: dir\n    directory: src\n',
+      'extra.ts': 'export const extra = 1;',
+      'src/one.ts': 'export const one = 1;',
+      'content/config.yaml': 'theme:\n  themesFile: themes/extra.yaml\n',
+      'themes/extra.yaml': 'themes: []',
+    };
+    const tree = Object.keys(files)
+      .filter(path => !['extra.ts', 'nodemap.yaml', 'content/config.yaml', 'themes/extra.yaml'].includes(path))
+      .map(path => ({ path, type: 'blob' as const }));
+    const directories = [{ path: 'src/one.ts', type: 'blob' as const, size: 21 }];
+    const source = new FileSystemSource(join(root, 'nonexistent'), {
+      tree,
+      readFile: async path => files[path] ?? null,
+      listDir: async dir => dir === 'src' ? directories : [],
+    });
+    const data = await source.getRepoData();
+
+    expect(data.authoredContent).toEqual({ 'content/alpha.md': '# Virtual alpha' });
+    expect(data.contentModel?.files).toEqual({ 'schema.yaml': 'kind: virtual' });
+    expect(data.structuralFiles).toEqual({ '.github/CODEOWNERS': '* @virtual' });
+    expect(data.readme).toBe('# Virtual readme');
+    expect(data.structuredNodeMapRaw).toBe('nodes: []');
+    expect(data.themeFileRaw).toBe('themes: []');
+    expect(data.nodemapFiles).toEqual({ 'extra.ts': files['extra.ts'], 'src/one.ts': files['src/one.ts'] });
+    expect(data.nodemapDirs).toEqual({ src: directories });
+  });
+
+  it('accepts an empty supplied tree without walking and rejects missing required reads', async () => {
+    const empty = new FileSystemSource(join(root, 'nonexistent'), { tree: [], readFile: async () => null });
+    expect((await empty.getRepoData()).tree).toEqual([]);
+    const missing = new FileSystemSource(root, {
+      tree: [{ path: 'content/missing.md', type: 'blob' }],
+      readFile: async () => null,
+    });
+    await expect(missing.getRepoData()).rejects.toThrow('content/missing.md');
+  });
+
+  it('rejects unsafe paths in a supplied tree', async () => {
+    for (const path of ['../outside.md', '/outside.md', 'content/../../outside.md', 'content\\outside.md']) {
+      const source = new FileSystemSource(root, { tree: [{ path, type: 'blob' }] });
+      await expect(source.getRepoData()).rejects.toThrow();
+    }
+  });
+
+  it('uses the supplied tree for nodemap globs even when the file tree is hidden', async () => {
+    const source = new FileSystemSource(root, {
+      tree: [{ path: 'content/alpha.md', type: 'blob' }],
+      includeFileTree: false,
+      readFile: async path => {
+        if (path === 'nodemap.yaml') return 'nodes:\n  - id: all\n    glob: "content/*.md"\n    each: file\n';
+        if (path === 'content/alpha.md') return '# Alpha';
+        return null;
+      },
+    });
+    const data = await source.getRepoData();
+    expect(data.tree).toEqual([]);
+    expect(data.nodemapFiles).toEqual({ 'content/alpha.md': '# Alpha' });
+    expect(await data.listFiles('content/*.md')).toEqual(['content/alpha.md']);
+  });
+
+  it('does not fall back to disk for optional reads, and rejects escaping theme paths', async () => {
+    const reads: string[] = [];
+    const source = new FileSystemSource(root, {
+      tree: [],
+      readFile: async path => {
+        reads.push(path);
+        if (path === 'nodemap.yaml') throw new Error('unreadable');
+        if (path === 'content/config.yaml') return 'theme:\n  themesFile: ../outside.yaml\n';
+        return null;
+      },
+    });
+    const data = await source.getRepoData();
+    expect(data.nodemapRaw).toBeNull();
+    expect(data.themeFileRaw).toBeNull();
+    expect(reads).not.toContain('../outside.yaml');
+    expect(data.readme).toBeNull();
   });
 
   it('exposes read-only file/tree resources', async () => {
