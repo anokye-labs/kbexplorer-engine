@@ -170,6 +170,20 @@ describe('workspace-nested graph relationships', () => {
   });
 
   it.each([
+    ['adjacent links', '[Remote](https://example.test)[Local](src/App.tsx)', 'src/App.tsx'],
+    ['adjacent workspace links', '[Remote](https://example.test)[Local](packages/template-atlas/src/App.tsx)', 'packages/template-atlas/src/App.tsx'],
+    ['linked image', '[![Open](https://example.test/badge.svg)](src/App.tsx)', 'src/App.tsx'],
+    ['linked workspace image', '[![Open](https://example.test/badge.svg)](packages/template-atlas/src/App.tsx)', 'packages/template-atlas/src/App.tsx'],
+  ])('retains the file edge for %s', (_description, content, target) => {
+    const node = parseMarkdownFile('content/page.md', content);
+    const paths = [...new Set([target, 'src/App.tsx'])];
+    const tree = paths.map(path => ({ path, type: 'blob' as const, mode: '', sha: '', url: '' }));
+    const graph = buildGraph([node, ...treeToNodes(tree, 'template')], []);
+    expect(graph.edges.filter(e => e.from === node.id && e.type === 'references').map(e => e.to))
+      .toEqual([`file-${target}`]);
+  });
+
+  it.each([
     ['content/page.md', '../src/App.tsx', 'src/App.tsx'],
     ['packages/template-atlas/content/page.md', '../src/App.tsx', 'packages/template-atlas/src/App.tsx'],
     ['packages/@scope/template-atlas/content/guides/page.md', '../../src/App.tsx', 'packages/@scope/template-atlas/src/App.tsx'],
