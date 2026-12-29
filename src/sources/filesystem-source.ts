@@ -37,6 +37,7 @@ export interface FileSystemSourceOptions {
    * content nodes. Defaults to `'content'`. Pass `''` (or `'.'`) to treat
    * **top-level** `.md` files in the root itself as authored content (the
    * legacy root-scan convention) — `README.md` still stays the repo readme.
+   * With path mappings, either the physical or logical path may match.
    */
   contentPath?: string;
   /**
@@ -166,12 +167,13 @@ export class FileSystemSource implements RepoSource {
     for (const file of files) {
       if (file.type !== 'blob') continue;
 
+      const logicalPath = toLogicalPath(file.path, mappings ?? []);
       const isAuthoredMd =
         file.path.endsWith('.md') &&
         file.path !== 'README.md' &&
         (rootScan
-          ? !toLogicalPath(file.path, mappings ?? []).includes('/')
-          : toLogicalPath(file.path, mappings ?? []).startsWith(contentPrefix));
+          ? !file.path.includes('/') || !logicalPath.includes('/')
+          : file.path.startsWith(contentPrefix) || logicalPath.startsWith(contentPrefix));
       if (isAuthoredMd) {
         authoredContent[file.path] = await this.read(file.path);
         continue;

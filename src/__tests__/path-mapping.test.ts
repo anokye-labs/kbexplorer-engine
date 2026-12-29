@@ -508,6 +508,47 @@ describe('pathMappings', () => {
       .toEqual({ type: 'authored', file: physicalDoc });
   });
 
+  it('retains authored Markdown under a physically configured contentPath', async () => {
+    const physicalDoc = `${app}content/guide.md`;
+    const sibling = `${app}contents/other.md`;
+    const source = new FileSystemSource('.', {
+      repo: 'template',
+      contentPath: `${app}content`,
+      tree: [blob(physicalDoc), blob(sibling)],
+      readFile: async path => path === physicalDoc || path === sibling ? '# Content' : null,
+    });
+    const pathMappings = [{ from: `${app}content`, to: 'content' }];
+
+    const data = await source.getRepoData({ pathMappings });
+    expect(Object.keys(data.authoredContent)).toEqual([physicalDoc]);
+    const graph = await loadKnowledgeBase(DEFAULT_CONFIG, { source, pathMappings });
+    expect(graph.nodes.find(node => node.id === 'guide')?.source)
+      .toEqual({ type: 'authored', file: physicalDoc });
+  });
+
+  it.each(['', '.'])('root-scan mode %s matches physical or logical root Markdown', async contentPath => {
+    const files = ['guide.md', 'archive/loose.md', 'archive/nested.md', 'README.md'];
+    const source = new FileSystemSource('.', {
+      repo: 'template',
+      contentPath,
+      tree: files.map(blob),
+      readFile: async path => files.includes(path) ? '# Content' : null,
+    });
+    const pathMappings = [
+      { from: 'guide.md', to: 'moved/guide.md' },
+      { from: 'archive/loose.md', to: 'loose.md' },
+    ];
+
+    const data = await source.getRepoData({ pathMappings });
+    expect(Object.keys(data.authoredContent)).toEqual(['guide.md', 'archive/loose.md']);
+    expect(data.readme).toBe('# Content');
+    const graph = await loadKnowledgeBase(DEFAULT_CONFIG, { source, pathMappings });
+    expect(graph.nodes.find(node => node.id === 'guide')?.source)
+      .toEqual({ type: 'authored', file: 'guide.md' });
+    expect(graph.nodes.find(node => node.id === 'loose')?.source)
+      .toEqual({ type: 'authored', file: 'archive/loose.md' });
+  });
+
   it('resolves relative Markdown links from the physical authored location', async () => {
     const physicalDoc = `${app}src/notes.md`;
     const physicalTarget = `${app}scripts/build.ts`;

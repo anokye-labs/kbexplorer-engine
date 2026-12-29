@@ -131,6 +131,8 @@ passing `[]`, changes nothing.
   to the same node.
 - `source.path`, `source.ref` and `sourceFile.path` stay physical, so reading
   and editing use real files. Authored text is not rewritten.
+- `FileSystemSource` matches authored Markdown against `contentPath` using
+  either the physical or logical path, including in root-scan mode.
 - Parent-relative Markdown links and path mentions first resolve from the
   logical document path; if that does not identify a file, an existing target
   relative to the physical document path is used. Structural files
