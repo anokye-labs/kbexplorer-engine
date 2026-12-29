@@ -62,6 +62,19 @@ export function readAccessLabel(value: unknown): KBAccessLabel | undefined {
   if (isRecord(value) && Object.values(value).every(isBlankField)) return undefined;
   const label = coerceAccessLabel(value) ?? { classification: 'unknown' };
   const tokens = isRecord(value) ? [value.classification, value.visibility] : [value];
+  const ref = isRecord(value) ? value.sourcePolicyRef : undefined;
+  if (!isBlankField(ref)) {
+    const { sourcePolicyRef: _sourcePolicyRef, ...safeLabel } = label;
+    if (!isRecord(ref) || typeof ref.kind !== 'string' || !ref.kind.trim()
+      || typeof ref.href !== 'string' || !ref.href.trim()) {
+      return { ...safeLabel, classification: 'unknown' };
+    }
+    return {
+      ...safeLabel,
+      ...(tokens.some(isUnreadableToken) ? { classification: 'unknown' } : {}),
+      sourcePolicyRef: { kind: ref.kind, href: ref.href },
+    };
+  }
   return tokens.some(isUnreadableToken) ? { ...label, classification: 'unknown' } : label;
 }
 

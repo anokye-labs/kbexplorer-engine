@@ -12,6 +12,7 @@ import { buildGraph } from '../graph';
 import { parseMarkdownFile } from '../parser';
 import { orchestrate, orchestrateWithTransforms } from '../orchestrator';
 import { ProviderRegistry, type GraphProvider, type ProviderResult } from '../providers';
+import { stableStringify } from '../store/fingerprint';
 import type { KBAccessLabel, KBNode } from '@anokye-labs/kbexplorer-core';
 import type { KBConfig } from '@anokye-labs/kbexplorer-core';
 
@@ -210,6 +211,24 @@ describe('readAccessLabel — fails closed', () => {
     cyclic.self = cyclic;
     expect(readAccessLabel(cyclic)).toEqual({ classification: 'unknown' });
   });
+
+  it.each([
+    ['broken'],
+    [{ kind: 'http' }],
+    [{ kind: '', href: 'https://example.test' }],
+    [{ kind: 'http', href: 3 }],
+  ])('withholds a label with an unreadable policy reference %j', (sourcePolicyRef) => {
+    expect(readAccessLabel({ classification: 'public', sourcePolicyRef })).toEqual({ classification: 'unknown' });
+  });
+
+  it('keeps policy pointers and still rejects unreadable classification', () => {
+    const sourcePolicyRef = { kind: 'http', href: 'https://example.test/policy' };
+    expect(readAccessLabel({ sourcePolicyRef })).toEqual({ sourcePolicyRef });
+    expect(readAccessLabel({ classification: ['private'], sourcePolicyRef })).toEqual({
+      classification: 'unknown',
+      sourcePolicyRef,
+    });
+  });
 });
 
 describe('document access labels', () => {
@@ -221,6 +240,25 @@ describe('document access labels', () => {
       '---\nid: cycle\ntitle: Cycle\ncluster: docs\naccess: &a {classification: top-secret, self: *a}\n---\nBody.\n',
     );
     expect(isAccessWithheld(node)).toBe(true);
+  });
+
+  it('does not retain cyclic policy references on parsed nodes', () => {
+    const node = parseMarkdownFile('content/cycle.md', doc('&a {classification: public, sourcePolicyRef: *a}'));
+    expect(isAccessWithheld(node)).toBe(true);
+    expect(() => JSON.stringify(buildGraph([node], CLUSTERS))).not.toThrow();
+    expect(() => stableStringify([node])).not.toThrow();
+  });
+
+  it('preserves usable policy pointers without retaining cyclic extra fields', () => {
+    const node = parseMarkdownFile('content/policy.md', doc(
+      '{classification: public, sourcePolicyRef: &ref {kind: http, href: "https://example.test/policy", extra: *ref}}',
+    ));
+    expect(node.access).toEqual({
+      classification: 'public',
+      sourcePolicyRef: { kind: 'http', href: 'https://example.test/policy' },
+    });
+    expect(isAccessWithheld(node)).toBe(false);
+    expect(() => stableStringify([node])).not.toThrow();
   });
 
   it('warns with the file name when a label is not recognized', () => {
