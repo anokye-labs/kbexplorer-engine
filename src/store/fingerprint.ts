@@ -6,12 +6,9 @@ import {
 import type { RepoData, RepoSource } from '../sources/repo-data';
 import type { FileTreeOptions } from '../parser';
 import type { PathMapping } from '../path-mapping';
-import { collectWithheldPaths } from '../withheld';
 
-// v10: dependent providers no longer receive withheld nodes; cached dependent
-// results may have been derived from those nodes and must miss.
-// v9: rich-Markdown, custom and unreadable access labels are now withheld;
-// cached v8 results hold nodes without the label and would keep showing them.
+// v9: rich-Markdown documents keep their access label; cached v8 results hold
+// nodes without it and would keep showing restricted ones.
 // v8: consume valid URL punctuation without hiding adjacent Markdown links.
 // v7: exclude parenthesized URL paths from inferred local file references.
 // v6: preserve special characters and restore root and colon-delimited references.
@@ -29,7 +26,7 @@ import { collectWithheldPaths } from '../withheld';
 // changed derived content HTML for the same inputs, and authored docs now
 // derive an `access` label from frontmatter. Persisted v1 provider results
 // would replay pre-sanitizer HTML and unlabeled nodes, so they must miss.
-export const GRAPH_STORE_DERIVATION_VERSION = 'template-graph-derivation-v10';
+export const GRAPH_STORE_DERIVATION_VERSION = 'template-graph-derivation-v9';
 export const GRAPH_STORE_PROVIDER_ID = 'provider-pipeline';
 
 export function buildProviderResultCacheKey(
@@ -40,14 +37,8 @@ export function buildProviderResultCacheKey(
   previousContentHash?: ContentHash,
   fileTree?: FileTreeOptions,
   pathMappings?: PathMapping[],
-  knownWithheldPaths?: ReadonlySet<string>,
 ): Promise<GraphStoreCacheKey> {
-  const withheldPaths = ['files', 'authored', 'authored-rich-markdown', 'structural', 'content-model', GRAPH_STORE_PROVIDER_ID]
-    .includes(providerId)
-    ? [...(knownWithheldPaths ?? collectWithheldPaths(data))].sort()
-    : [];
   return contentHashFor({
-    ...(withheldPaths.length ? { withheldPaths } : {}),
     // Omitted when unused so existing cache keys stay valid.
     ...(pathMappings?.length
       ? {

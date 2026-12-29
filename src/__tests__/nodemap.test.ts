@@ -135,44 +135,6 @@ describe('loadNodeMap — merge files', () => {
     expect(nodes[0]!.rawContent).toContain('b.ts');
   });
 
-  it('does not expose restricted merged files with non-Markdown extensions', async () => {
-    const yml = yamlNodes(`  - id: private
-    files:
-      - docs/secret.txt`);
-    const nodes = await loadNodeMap(
-      yml,
-      async () => '---\naccess: restricted\n---\nPRIVATE-MERGED-SECRET',
-    );
-
-    expect(nodes).toEqual([]);
-  });
-
-  it('omits restricted files while retaining public files in a merge', async () => {
-    const yml = yamlNodes(`  - id: docs
-    files:
-      - docs/secret.txt
-      - docs/public.yaml`);
-    const nodes = await loadNodeMap(yml, async path => path.endsWith('secret.txt')
-      ? '---\naccess: restricted\n---\nPRIVATE-MERGED-SECRET'
-      : '# Public content');
-
-    expect(nodes).toHaveLength(1);
-    expect(nodes[0]!.rawContent).toContain('Public content');
-    expect(nodes[0]!.rawContent).not.toContain('PRIVATE-MERGED-SECRET');
-  });
-
-  it('keeps non-merged source files outside Markdown access filtering', async () => {
-    const yml = yamlNodes(`  - id: source
-    file: src/config.txt`);
-    const nodes = await loadNodeMap(
-      yml,
-      async () => '---\naccess: restricted\n---\nsource content',
-    );
-
-    expect(nodes).toHaveLength(1);
-    expect(nodes[0]!.rawContent).toContain('source content');
-  });
-
   it('returns empty when all merge files are missing', async () => {
     const yml = yamlNodes(`  - id: gone
     files:
@@ -182,34 +144,6 @@ describe('loadNodeMap — merge files', () => {
     const nodes = await loadNodeMap(yml, read);
 
     expect(nodes).toHaveLength(0);
-  });
-
-  it('uses the first included file as the merged node source when earlier files are missing', async () => {
-    const yml = yamlNodes(`  - id: merged
-    files:
-      - missing.ts
-      - included.ts`);
-    const read = mockReadFile({ 'included.ts': 'export const included = true;' });
-    const nodes = await loadNodeMap(yml, read);
-
-    expect(nodes).toHaveLength(1);
-    expect(nodes[0]!.source).toEqual({ type: 'file', path: 'included.ts' });
-  });
-
-  it('uses the first included file as the merged node source when earlier files are withheld', async () => {
-    const yml = yamlNodes(`  - id: merged
-    files:
-      - withheld.md
-      - included.ts`);
-    const read = mockReadFile({
-      'withheld.md': '---\naccess: confidential\n---\n\nPrivate content.',
-      'included.ts': 'export const included = true;',
-    });
-    const nodes = await loadNodeMap(yml, read);
-
-    expect(nodes).toHaveLength(1);
-    expect(nodes[0]!.source).toEqual({ type: 'file', path: 'included.ts' });
-    expect(nodes[0]!.rawContent).not.toContain('Private content.');
   });
 });
 

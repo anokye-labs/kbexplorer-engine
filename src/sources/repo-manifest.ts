@@ -73,7 +73,5 @@ export interface RepoManifest {
    * configured or the file is missing — a safe no-op.
    */
   themeFileRaw?: string | null;
-  /** Withheld inventory paths, present only in opt-in unpublished snapshots. */
-  withheldPaths?: string[];
   generatedAt: string;
 }

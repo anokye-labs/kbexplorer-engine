@@ -45,16 +45,14 @@ import {
   type GHBranchInfo,
 } from '../github-client';
 import type { GHIssue, GHTreeItem, GHCommit, GHRelease } from '../github-types';
-import { isMarkdownDocument, loadConfig } from '../parser';
+import { loadConfig } from '../parser';
 import type { ContentModelSource } from '../content-model';
 import { hasExplicitStructuredContentPath, resolveStructuredContentPath } from '../structured-content';
-import { createCachedReader, inspectListedMarkdown, warnUnreadableMarkdown } from './inspect-markdown';
 import { collectNodemapData } from '../nodemap';
 import { globToRegex } from '../glob';
 import type { EngineEnv } from '../env';
 import type { RepoData, RepoSource, RepoSourceOptions, RepoPullRequest, RepoMetadata } from './repo-data';
 import { planPathMapping, toLogicalPath } from '../path-mapping';
-import { normalizeRepoPath } from '../withheld';
 
 export type ResolutionPreset = 'summary' | 'standard' | 'full';
 
@@ -76,17 +74,12 @@ interface FetchedData {
   nodemapRaw: string | null;
   nodemapFiles: Record<string, string>;
   nodemapDirs: Record<string, GHTreeItem[]>;
-  unavailableNodemapPaths: string[];
-  /** Listed Markdown found to be withheld, or unreadable, by {@link inspectListedMarkdown}. */
-  withheldPaths?: string[];
-  unreadableListedPaths?: string[];
 }
 
 type RepoFiles = Pick<
   FetchedData,
   | 'tree' | 'authoredContent' | 'structuralFiles' | 'structuredNodeMapRaw'
-  | 'contentModel' | 'nodemapFiles' | 'nodemapDirs' | 'unavailableNodemapPaths'
-  | 'withheldPaths' | 'unreadableListedPaths'
+  | 'contentModel' | 'nodemapFiles' | 'nodemapDirs'
 >;
 
 /** Whether a repo path is a `.github` structural artifact or a CODEOWNERS file. */
@@ -186,7 +179,6 @@ export class GitHubApiSource implements RepoSource {
     const mapping = mappings?.length ? planPathMapping(mappings, data.tree) : undefined;
     let nodemapFiles = data.nodemapFiles;
     let nodemapDirs = data.nodemapDirs;
-    let unavailableNodemapPaths = data.unavailableNodemapPaths ?? [];
     if (mappings?.length) {
       const configuredContentPath = data.config.source.path?.replace(/^\/+|\/+$/g, '');
       if (configuredContentPath) {
@@ -204,34 +196,18 @@ export class GitHubApiSource implements RepoSource {
       }
 
       if (data.nodemapRaw && mapping) {
-        const listedMarkdown = new Set(
-          data.tree
-            .filter(item => item.type === 'blob' && isMarkdownDocument(item.path))
-            .map(item => normalizeRepoPath(item.path)),
-        );
-        const withheld = new Set((data.withheldPaths ?? []).map(normalizeRepoPath));
-        const unreadable = new Set((data.unreadableListedPaths ?? []).map(normalizeRepoPath));
         const collected = await collectNodemapData(
           data.nodemapRaw,
           data.tree,
           async path =>
-            nodemapFiles[path] ??
-            authoredContent[path] ??
-            structuralFiles[path] ??
+            data.nodemapFiles[path] ??
             await fetchFile(this.source, path, this.env, this.cache).catch(() => null),
           async dir => data.nodemapDirs[dir] ?? await this.listNodemapDirFromTree(data.tree, dir),
           mapping.toPhysical,
           mapping.toLogical,
-          async path => {
-            const canonicalPath = normalizeRepoPath(path);
-            if (!listedMarkdown.has(canonicalPath)) return undefined;
-            if (unreadable.has(canonicalPath)) return 'unavailable';
-            return withheld.has(canonicalPath) ? 'withheld' : 'public';
-          },
         );
         nodemapFiles = collected.nodemapFiles;
         nodemapDirs = collected.nodemapDirs;
-        unavailableNodemapPaths = collected.unavailableNodemapPaths;
       }
 
       const structuralPaths = data.tree
@@ -264,9 +240,6 @@ export class GitHubApiSource implements RepoSource {
       // leave optional fields unset rather than emit noisy `{}`.
       ...(Object.keys(nodemapFiles).length > 0 ? { nodemapFiles } : {}),
       ...(Object.keys(nodemapDirs).length > 0 ? { nodemapDirs } : {}),
-      ...(unavailableNodemapPaths.length > 0 || data.unreadableListedPaths?.length
-        ? { unavailableNodemapPaths: [...new Set([...unavailableNodemapPaths, ...data.unreadableListedPaths ?? []])] }
-        : {}),
       listFiles: mappings?.length
         ? async pattern => {
           const matches = globToRegex(pattern);
@@ -303,8 +276,6 @@ export class GitHubApiSource implements RepoSource {
       contentModel: data.contentModel ?? null,
       readme: data.readme,
       themeFileRaw: data.themeFileRaw,
-      ...(data.config.theme?.themesFile ? { themeFilePath: data.config.theme.themesFile } : {}),
-      ...(data.withheldPaths?.length ? { withheldPaths: data.withheldPaths } : {}),
     };
   }
 
@@ -441,7 +412,6 @@ export class GitHubApiSource implements RepoSource {
       : null);
 
     const nodemapRawPromise = fetchNodemapRaw(source, env, cache);
-    const readmePromise = fetchFile(source, 'README.md', env, cache).catch(() => null);
 
     // The tree does not depend on the config, so request it right away.
     const treePromise = preset === 'summary'
@@ -459,7 +429,7 @@ export class GitHubApiSource implements RepoSource {
     ] = await Promise.all([
       configPromise,
       listsPromise,
-      readmePromise,
+      fetchFile(source, 'README.md', env, cache).catch(() => null),
       fetchReleases(source, 30, env, cache).catch(() => [] as GHRelease[]),
       themeFilePromise,
       fetchBranches(source, env, cache).catch(() => [] as GHBranchInfo[]),
@@ -468,7 +438,7 @@ export class GitHubApiSource implements RepoSource {
       preset === 'full'
         ? fetchCommits(source, 50, env, cache).catch(() => [] as GHCommit[])
         : Promise.resolve<GHCommit[]>([]),
-      configPromise.then(config => this.fetchRepoFiles(config, treePromise, nodemapRawPromise, readmePromise)),
+      configPromise.then(config => this.fetchRepoFiles(config, treePromise, nodemapRawPromise)),
     ]);
 
     return {
@@ -485,7 +455,6 @@ export class GitHubApiSource implements RepoSource {
     config: KBConfig,
     treePromise: Promise<{ items: GHTreeItem[]; complete: boolean } | null>,
     nodemapRawPromise: Promise<string | null>,
-    readmePromise: Promise<string | null>,
   ): Promise<RepoFiles> {
     const source = this.source;
     const preset = this.preset;
@@ -499,9 +468,6 @@ export class GitHubApiSource implements RepoSource {
     let contentModel: ContentModelSource | null = null;
     let nodemapFiles: Record<string, string> = {};
     let nodemapDirs: Record<string, GHTreeItem[]> = {};
-    let unavailableNodemapPaths: string[] = [];
-    let withheldPaths: string[] = [];
-    let unreadableListedPaths: string[] = [];
 
     if (preset === 'standard' || preset === 'full') {
       const recursive = await treePromise;
@@ -552,57 +518,23 @@ export class GitHubApiSource implements RepoSource {
       }
 
       const nodemapRaw = await nodemapRawPromise;
-      const readme = await readmePromise;
-      const sizes = new Map(tree.map(item => [normalizeRepoPath(item.path), item.size ?? 0]));
-      const readCached = createCachedReader(
-        path => fetchFile(source, path, env, cache).catch(() => null),
-        authoredContent,
-        structuralFiles,
-        Object.fromEntries(
-          Object.entries(contentModel?.files ?? {}).map(([path, raw]) => [`${contentModel!.root}/${path}`, raw]),
-        ),
-        readme === null ? {} : { 'README.md': readme },
-      );
-      const readForAccess = async (path: string): Promise<string | null> => {
-        const content = await readCached(path);
-        // The contents API returns no content for large files, which hides their label.
-        return content === '' && (sizes.get(normalizeRepoPath(path)) ?? 0) > 0 ? null : content;
-      };
       if (nodemapRaw !== null) {
         try {
           const collected = await collectNodemapData(
             nodemapRaw,
             tree,
-            readForAccess,
+            path => fetchFile(source, path, env, cache).catch(() => null),
             dir => this.listNodemapDirFromTree(tree, dir),
           );
           nodemapFiles = collected.nodemapFiles;
           nodemapDirs = collected.nodemapDirs;
-          unavailableNodemapPaths = collected.unavailableNodemapPaths;
         } catch {
           // Malformed nodemap.yaml — safe no-op.
         }
       }
-
-      readCached.setCachingEnabled(false);
-      const inspected = await inspectListedMarkdown(tree, readForAccess);
-      withheldPaths = inspected.withheldPaths;
-      unreadableListedPaths = inspected.unavailablePaths;
-      warnUnreadableMarkdown([...new Set([...unavailableNodemapPaths, ...unreadableListedPaths])]);
     }
 
-    return {
-      tree,
-      authoredContent,
-      structuralFiles,
-      structuredNodeMapRaw,
-      contentModel,
-      nodemapFiles,
-      nodemapDirs,
-      unavailableNodemapPaths,
-      withheldPaths,
-      unreadableListedPaths,
-    };
+    return { tree, authoredContent, structuralFiles, structuredNodeMapRaw, contentModel, nodemapFiles, nodemapDirs };
   }
 
   /**
@@ -657,14 +589,7 @@ export class GitHubApiSource implements RepoSource {
         return null;
       }
 
-      const listedYamlPaths = paths
-        .map(path => path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path)
-        .filter(path => /\.ya?ml$/i.test(path) && sourceFiles[path] === undefined);
-      return {
-        root,
-        files: sourceFiles,
-        ...(listedYamlPaths.length > 0 ? { listedYamlPaths: [...new Set(listedYamlPaths)] } : {}),
-      };
+      return { root, files: sourceFiles };
     } catch (error) {
       console.warn(`[github-api-source] Failed to fetch structured content from ${root}:`, error);
       return null;

@@ -21,12 +21,9 @@ import type { Affordance, Resource, ResourceQuery } from '@anokye-labs/kbexplore
 import type { GHTreeItem } from '../github-types';
 import type { ContentModelSource } from '../content-model';
 import { globToRegex } from '../glob';
-import { createCachedReader, inspectListedMarkdown, warnUnreadableMarkdown } from './inspect-markdown';
-import { isMarkdownDocument } from '../parser';
 import { collectNodemapData } from '../nodemap';
 import type { RepoData, RepoSource, RepoSourceOptions } from './repo-data';
 import { planPathMapping, toLogicalPath } from '../path-mapping';
-import { normalizeRepoPath } from '../withheld';
 
 /** Options controlling how a {@link FileSystemSource} interprets a directory. */
 export interface FileSystemSourceOptions {
@@ -92,23 +89,11 @@ const ALWAYS_IGNORE = new Set(['.git', 'node_modules', 'dist']);
 /** Skip `.github` blobs larger than this (mirrors the manifest/API caps). */
 const MAX_STRUCTURAL_FILE_SIZE = 256 * 1024;
 
-/** Re-key files held relative to `root` by their repository path. */
-function prefixKeys(files: Record<string, string>, root: string): Record<string, string> {
-  return Object.fromEntries(Object.entries(files).map(([path, content]) => [`${root}/${path}`, content]));
-}
-
 /** Whether a repo-relative path is a `.github` structural artifact or CODEOWNERS. */
 function isStructuralPath(path: string, mappings?: RepoSourceOptions['pathMappings']): boolean {
   const isStructural = (candidate: string) =>
     candidate.startsWith('.github/') || /(^|\/)CODEOWNERS$/.test(candidate);
   return isStructural(path) || (!!mappings?.length && isStructural(toLogicalPath(path, mappings)));
-}
-
-function isMissingRequiredRead(error: unknown, path: string): boolean {
-  // A tree entry that no longer exists is a source inconsistency, not an
-  // access-check failure; preserve the required-read rejection contract.
-  if (error instanceof Error && error.message === `Unable to read file: ${path}`) return true;
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
 }
 
 export class FileSystemSource implements RepoSource {
@@ -176,18 +161,8 @@ export class FileSystemSource implements RepoSource {
     const contentPrefix = rootScan ? '' : `${this.contentPath}/`;
     const contentModelPrefix = `${this.contentModelPath}/`;
     const contentModelFiles: Record<string, string> = {};
-    const initiallyUnreadableMarkdown = new Set<string>();
     let readme: string | null = null;
     let structuredNodeMapRaw: string | null = null;
-    const readInitialFile = async (path: string): Promise<string | null> => {
-      try {
-        return await this.read(path);
-      } catch (error) {
-        if (!isMarkdownDocument(path) || isMissingRequiredRead(error, path)) throw error;
-        initiallyUnreadableMarkdown.add(normalizeRepoPath(path));
-        return null;
-      }
-    };
 
     for (const file of files) {
       if (file.type !== 'blob') continue;
@@ -200,26 +175,24 @@ export class FileSystemSource implements RepoSource {
           ? !file.path.includes('/') || !logicalPath.includes('/')
           : file.path.startsWith(contentPrefix) || logicalPath.startsWith(contentPrefix));
       if (isAuthoredMd) {
-        const content = await readInitialFile(file.path);
-        if (content !== null) authoredContent[file.path] = content;
+        authoredContent[file.path] = await this.read(file.path);
         continue;
       }
 
       if (isStructuralPath(file.path, mappings) && (file.size ?? 0) <= MAX_STRUCTURAL_FILE_SIZE) {
-        const content = await readInitialFile(file.path);
-        if (content !== null && content.length <= MAX_STRUCTURAL_FILE_SIZE) structuralFiles[file.path] = content;
+        const content = await this.read(file.path);
+        if (content.length <= MAX_STRUCTURAL_FILE_SIZE) structuralFiles[file.path] = content;
         continue;
       }
 
       if (file.path.startsWith(contentModelPrefix)) {
         const relativePath = file.path.slice(contentModelPrefix.length);
-        const content = await readInitialFile(file.path);
-        if (content !== null) contentModelFiles[relativePath] = content;
+        contentModelFiles[relativePath] = await this.read(file.path);
         continue;
       }
 
       if (file.path === 'README.md') {
-        readme = await readInitialFile(file.path);
+        readme = await this.read(file.path);
         continue;
       }
 
@@ -242,18 +215,6 @@ export class FileSystemSource implements RepoSource {
     const nodemapRaw = await this.readNodemapRaw();
     let nodemapFiles: Record<string, string> | undefined;
     let nodemapDirs: Record<string, GHTreeItem[]> | undefined;
-    let unavailableNodemapPaths: string[] = [];
-    const cachedReadForAccess = createCachedReader(
-      path => this.readSafe(path),
-      authoredContent,
-      structuralFiles,
-      prefixKeys(contentModelFiles, this.contentModelPath),
-      readme === null ? {} : { 'README.md': readme },
-    );
-    const readForAccess = (path: string): Promise<string | null> =>
-      initiallyUnreadableMarkdown.has(normalizeRepoPath(path))
-        ? Promise.resolve(null)
-        : cachedReadForAccess(path);
     if (nodemapRaw !== null) {
       // Nodemap glob expansion uses `files` independent of `includeFileTree` (which only controls
       // whether `RepoData.tree` itself is exposed to the loader).
@@ -261,25 +222,16 @@ export class FileSystemSource implements RepoSource {
       const collected = await collectNodemapData(
         nodemapRaw,
         files,
-        readForAccess,
+        path => this.readSafe(path),
         dir => this.listNodemapDir(dir),
         mapping?.toPhysical,
         mapping?.toLogical,
       );
       nodemapFiles = collected.nodemapFiles;
       nodemapDirs = collected.nodemapDirs;
-      unavailableNodemapPaths = collected.unavailableNodemapPaths;
     }
 
-    const theme = await this.resolveThemeFile();
-    cachedReadForAccess.setCachingEnabled(false);
-    const inspected = await inspectListedMarkdown(tree, readForAccess);
-    unavailableNodemapPaths = [...new Set([
-      ...unavailableNodemapPaths,
-      ...initiallyUnreadableMarkdown,
-      ...inspected.unavailablePaths,
-    ])];
-    warnUnreadableMarkdown(unavailableNodemapPaths);
+    const themeFileRaw = await this.resolveThemeFileRaw();
 
     return {
       repo: this.repo,
@@ -289,8 +241,6 @@ export class FileSystemSource implements RepoSource {
       nodemapRaw,
       ...(nodemapFiles !== undefined ? { nodemapFiles } : {}),
       ...(nodemapDirs !== undefined ? { nodemapDirs } : {}),
-      ...(unavailableNodemapPaths.length ? { unavailableNodemapPaths } : {}),
-      ...(inspected.withheldPaths.length ? { withheldPaths: inspected.withheldPaths } : {}),
       listFiles,
       issues: [],
       pullRequests: [],
@@ -304,8 +254,7 @@ export class FileSystemSource implements RepoSource {
       structuredNodeMapRaw,
       contentModel,
       readme,
-      themeFileRaw: theme?.raw ?? null,
-      ...(theme ? { themeFilePath: theme.path } : {}),
+      themeFileRaw,
     };
   }
 
@@ -355,7 +304,7 @@ export class FileSystemSource implements RepoSource {
    * `null` when no `themesFile` is configured, the config can't be parsed, the
    * path escapes the repo root, or the file is missing — a safe no-op.
    */
-  private async resolveThemeFile(): Promise<{ path: string; raw: string } | null> {
+  private async resolveThemeFileRaw(): Promise<string | null> {
     const configRaw = await this.readConfigRaw();
     if (!configRaw) return null;
 
@@ -374,9 +323,7 @@ export class FileSystemSource implements RepoSource {
     const rel = relative(this.rootDir, abs);
     if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null;
 
-    const path = rel.split(sep).join('/');
-    const raw = await this.readSafe(path);
-    return raw === null ? null : { path, raw };
+    return this.readSafe(rel.split(sep).join('/'));
   }
 
   /**

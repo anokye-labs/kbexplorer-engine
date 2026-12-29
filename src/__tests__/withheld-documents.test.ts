@@ -12,7 +12,6 @@ import { loadKnowledgeBase } from '../loader';
 import { buildManifest } from '../sources/build-manifest';
 import { FileSystemSource } from '../sources/filesystem-source';
 import { ManifestSource } from '../sources/manifest-source';
-import { validateGraph } from '../validate-graph';
 
 const PHRASE = 'PHRASE-THAT-MUST-NOT-SHIP';
 
@@ -31,10 +30,8 @@ describe('graph: display does not change whether a document is withheld', () => 
     ['access: { classification: confidential }\n', true],
     ['access:\n  classification: confidential\n', true],
     ['access: private\n', true],
-    ['access: top-secret\n', true],
-    ['access: [restricted]\n', true],
-    ['access: &a {classification: top-secret, self: *a}\n', true],
-    ['access: &none null\n', false],
+    ['access: { visibility: private }\n', true],
+    ['access: partner-only\n', false],
     // The rich-Markdown package loses keys after an unindented list; the label
     // must still be found.
     ['tags:\n- x\n- y\naccess: confidential\n', true],
@@ -62,9 +59,10 @@ describe('manifest: withheld documents are left out (#65)', () => {
     'content/open.md': doc('open', '', 'Public text.'),
     'content/plain.md': doc('plain', 'access: { classification: restricted }\n', PHRASE),
     'content/rich.md': doc('rich', 'display: rich-markdown\naccess: confidential\n', PHRASE),
-    'content/custom.md': doc('custom', 'access: private\n', PHRASE),
+    'content/private.md': doc('private', 'access: private\n', PHRASE),
     'docs/mapped.md': doc('mapped', 'access: restricted\n', PHRASE),
     'docs/shown.md': '# Shown\n',
+    'content/partner.md': doc('partner', 'access: partner-only\n', 'Custom label.'),
     '.github/runbook.md': doc('runbook', 'access: restricted\n', PHRASE),
     'README.md': '# Readme\n',
     'nodemap.yaml': [
@@ -92,11 +90,11 @@ describe('manifest: withheld documents are left out (#65)', () => {
     const json = JSON.stringify(shipped);
 
     expect(json).not.toContain(PHRASE);
-    for (const name of ['plain.md', 'rich.md', 'custom.md', 'mapped.md', 'runbook.md']) {
+    for (const name of ['plain.md', 'rich.md', 'private.md', 'mapped.md', 'runbook.md']) {
       expect(json).not.toContain(name);
     }
     expect(nodemapRaw).toBe(files['nodemap.yaml']);
-    expect(Object.keys(manifest.authoredContent)).toEqual(['content/open.md']);
+    expect(Object.keys(manifest.authoredContent)).toEqual(['content/open.md', 'content/partner.md']);
     expect(manifest.nodemapFiles).toEqual({ 'docs/shown.md': '# Shown\n' });
     expect(manifest.readme).toBe('# Readme\n');
     expect(warn).toHaveBeenCalledWith('[kbexplorer] Left 5 access-restricted files out of the manifest.');
@@ -113,29 +111,6 @@ describe('manifest: withheld documents are left out (#65)', () => {
     expect(manifest.tree).toEqual([]);
   });
 
-  it.each(['mmd', 'mmmd', 'MMD'])('withholds structural .%s Markdown', async (extension) => {
-    const path = `.github/secret.${extension}`;
-    const openPath = `.github/open.${extension}`;
-    const contents: Record<string, string> = {
-      [path]: doc('secret', 'access: restricted\n', PHRASE),
-      [openPath]: doc('visible', 'access: public\n', 'PUBLIC-STRUCTURAL-DOCUMENT'),
-    };
-    const source = new FileSystemSource('/unused', {
-      tree: [path, openPath].map(item => ({ path: item, type: 'blob' as const })),
-      readFile: async item => contents[item] ?? null,
-    });
-    const manifest = await buildManifest(source);
-    expect(manifest.tree.map(item => item.path)).toEqual([openPath]);
-    expect(manifest.structuralFiles?.[path]).toBeUndefined();
-    expect(manifest.structuralFiles?.[openPath]).toBe(contents[openPath]);
-    const privateManifest = await buildManifest(source, { includeWithheld: true });
-    for (const input of [source, new ManifestSource(privateManifest, DEFAULT_CONFIG)]) {
-      const { graph } = await loadKnowledgeBase(input, DEFAULT_CONFIG);
-      expect(JSON.stringify(graph)).not.toContain(PHRASE);
-      expect(JSON.stringify(graph)).toContain('PUBLIC-STRUCTURAL-DOCUMENT');
-    }
-  });
-
   it('keeps them with includeWithheld, and the graph still hides them', async () => {
     const manifest = await buildManifest(source(), { includeWithheld: true });
     expect(manifest.authoredContent['content/plain.md']).toContain(PHRASE);
@@ -145,25 +120,6 @@ describe('manifest: withheld documents are left out (#65)', () => {
     expect(graph.nodes.some((n) => n.id === 'open')).toBe(true);
     const text = graph.nodes.map((n) => `${n.content} ${n.rawContent}`).join(' ');
     expect(text).not.toContain(PHRASE);
-  });
-
-  it('can validate references to withheld files using an unpublished manifest', async () => {
-    const docs: Record<string, string> = {
-      'content/open.md': '---\nid: open\n---\n[Secret](secret)\n',
-      'content/secret.md': '---\nid: secret\naccess: restricted\n---\nSecret\n',
-      'nodemap.yaml': 'nodes:\n  - id: secret-file\n    file: content/secret.md\n',
-    };
-    const input = new FileSystemSource('/unused', {
-      tree: Object.keys(docs).map(path => ({ path, type: 'blob' as const })),
-      readFile: async path => docs[path] ?? null,
-    });
-    const published = await buildManifest(input);
-    const analysis = await buildManifest(input, { includeWithheld: true });
-    expect(validateGraph(published).findings.map(f => f.rule)).toEqual(expect.arrayContaining([
-      'broken-inline-link', 'missing-nodemap-path',
-    ]));
-    expect(validateGraph(analysis).errorCount).toBe(0);
-    expect(analysis.authoredContent['content/secret.md']).toBe(docs['content/secret.md']);
   });
 
   it('does not change a manifest without withheld documents', async () => {

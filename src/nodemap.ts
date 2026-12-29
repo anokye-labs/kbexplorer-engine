@@ -9,11 +9,8 @@
 import { renderSafeMarkdown } from './safe-markdown';
 import yaml from 'yaml';
 import type { KBNode, DisplayMode, NodeSource, Connection } from '@anokye-labs/kbexplorer-core';
-import { isDocumentWithheld, isMarkdownDocument, readDocumentAccessLabel, splitIntoSections } from './parser';
-import { isLabelWithheld } from './access';
+import { splitIntoSections } from './parser';
 import type { GHTreeItem } from './github-types';
-import { normalizeRepoPath } from './withheld';
-import { mapBounded } from './sources/inspect-markdown';
 
 // ── nodemap.yaml schema ─────────────────────────────────────
 // These describe the shape of a `nodemap.yaml` config file. They are
@@ -158,7 +155,7 @@ async function processSingleFile(
   displayPath: (path: string) => string = path => path,
   toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
-  const filePath = toPhysicalPath(normalizeRepoPath(entry.file!));
+  const filePath = toPhysicalPath(entry.file!);
   const content = await readFile(filePath);
   if (content === null) return [];
 
@@ -197,20 +194,18 @@ async function processSingleFile(
 /** Mode 3: merge multiple files into one node. */
 async function processMerge(
   entry: NodeMapEntry,
-  readFile: (path: string, markdownMerged?: boolean) => Promise<string | null>,
+  readFile: (path: string) => Promise<string | null>,
   displayPath: (path: string) => string = path => path,
   toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
-  const files = entry.files!.map(file => toPhysicalPath(normalizeRepoPath(file)));
+  const files = entry.files!.map(toPhysicalPath);
   const parts: string[] = [];
-  const includedFiles: string[] = [];
 
   for (const filePath of files) {
-    const content = await readFile(filePath, true);
+    const content = await readFile(filePath);
     if (content === null) continue;
     const name = displayPath(filePath).split('/').pop() ?? filePath;
     parts.push(`## ${name}\n\n${content}`);
-    includedFiles.push(filePath);
   }
 
   if (parts.length === 0) return [];
@@ -230,7 +225,7 @@ async function processMerge(
       display,
       derived: true,
       connections: [],
-      source: { type: 'file', path: includedFiles[0]! },
+      source: { type: 'file', path: files[0]! },
     },
   ];
 }
@@ -532,17 +527,6 @@ export async function loadNodeMap(
   const map = yaml.parse(nodemapRaw) as NodeMap;
   if (!map?.nodes?.length) return [];
 
-  // Nodemap nodes carry no access label, so a withheld file is read as missing.
-  const readVisible = async (path: string, markdownMerged = false): Promise<string | null> => {
-    const content = await readFile(path);
-    if (content === null) return null;
-    return (markdownMerged
-      ? isLabelWithheld(readDocumentAccessLabel(path, content))
-      : isDocumentWithheld(path, content))
-      ? null
-      : content;
-  };
-
   const allNodes: KBNode[] = [];
   const entryNodeIds = new Map<string, string[]>();
 
@@ -550,11 +534,11 @@ export async function loadNodeMap(
     let nodes: KBNode[] = [];
 
     if (entry.file) {
-      nodes = await processSingleFile(entry, readVisible, displayPath, toPhysicalPath);
+      nodes = await processSingleFile(entry, readFile, displayPath, toPhysicalPath);
     } else if (entry.files) {
-      nodes = await processMerge(entry, readVisible, displayPath, toPhysicalPath);
+      nodes = await processMerge(entry, readFile, displayPath, toPhysicalPath);
     } else if (entry.glob && entry.each === 'file') {
-      nodes = await processGlob(entry, readVisible, listFiles, displayPath);
+      nodes = await processGlob(entry, readFile, listFiles, displayPath);
     } else if (entry.directory) {
       nodes = await processDirectory(entry, listDirectory, displayPath, toPhysicalPath);
     }
@@ -572,10 +556,7 @@ export async function loadNodeMap(
 export interface CollectedNodemapData {
   nodemapFiles: Record<string, string>;
   nodemapDirs: Record<string, GHTreeItem[]>;
-  unavailableNodemapPaths: string[];
 }
-
-export type DirectoryMarkdownAccess = 'withheld' | 'unavailable' | 'public';
 
 /**
  * Expand a nodemap.yaml's `file`/`files`/`glob`(`each: file`)/`directory`
@@ -597,30 +578,17 @@ export async function collectNodemapData(
   listDirectory: (dir: string) => Promise<GHTreeItem[]>,
   toPhysicalPath: (path: string) => string = path => path,
   toLogicalPath: (path: string) => string = path => path,
-  inspectDirectoryMarkdown?: (path: string) => Promise<DirectoryMarkdownAccess | undefined>,
 ): Promise<CollectedNodemapData> {
   let map: NodeMap;
   try {
     map = yaml.parse(nodemapRaw) as NodeMap;
   } catch {
-    return { nodemapFiles: {}, nodemapDirs: {}, unavailableNodemapPaths: [] };
+    return { nodemapFiles: {}, nodemapDirs: {} };
   }
-  if (!map?.nodes?.length) return { nodemapFiles: {}, nodemapDirs: {}, unavailableNodemapPaths: [] };
+  if (!map?.nodes?.length) return { nodemapFiles: {}, nodemapDirs: {} };
 
   const nodemapFiles: Record<string, string> = {};
   const nodemapDirs: Record<string, GHTreeItem[]> = {};
-  const unavailableNodemapPaths = new Set<string>();
-
-  const collectFile = async (path: string): Promise<void> => {
-    const content = await readFile(path);
-    const normalized = normalizeRepoPath(path);
-    if (content !== null) {
-      nodemapFiles[path] = content;
-      unavailableNodemapPaths.delete(normalized);
-    } else if (isMarkdownDocument(normalized)) {
-      unavailableNodemapPaths.add(normalized);
-    }
-  };
 
   const expandGlob = (pattern: string, exclude?: string[]): string[] => {
     const regex = globToRegex(pattern);
@@ -636,52 +604,28 @@ export async function collectNodemapData(
 
   for (const entry of map.nodes) {
     if (entry.file) {
-      const path = toPhysicalPath(normalizeRepoPath(entry.file));
-      await collectFile(path);
+      const path = toPhysicalPath(entry.file);
+      const content = await readFile(path);
+      if (content !== null) nodemapFiles[path] = content;
     }
     if (entry.files) {
       for (const f of entry.files) {
-        const path = toPhysicalPath(normalizeRepoPath(f));
-        await collectFile(path);
+        const path = toPhysicalPath(f);
+        const content = await readFile(path);
+        if (content !== null) nodemapFiles[path] = content;
       }
     }
     if (entry.glob && entry.each === 'file') {
       for (const match of expandGlob(entry.glob, entry.exclude)) {
-        await collectFile(match);
+        const content = await readFile(match);
+        if (content !== null) nodemapFiles[match] = content;
       }
     }
     if (entry.directory) {
       const dir = toPhysicalPath(entry.directory);
-      const items = await listDirectory(dir);
-      nodemapDirs[dir] = items;
-      const unread = items
-        .filter(item => item.type === 'blob' && isMarkdownDocument(item.path))
-        .map(item => normalizeRepoPath(item.path))
-        .filter(path => nodemapFiles[path] === undefined);
-      const access = inspectDirectoryMarkdown
-        ? await mapBounded(unread, inspectDirectoryMarkdown)
-        : unread.map(() => undefined);
-      const pathsToRead: string[] = [];
-      for (const [index, path] of unread.entries()) {
-        if (access[index] === 'public') continue;
-        if (access[index] === 'unavailable') {
-          unavailableNodemapPaths.add(path);
-          continue;
-        }
-        pathsToRead.push(path);
-      }
-      const contents = await mapBounded(pathsToRead, readFile);
-      for (const [index, path] of pathsToRead.entries()) {
-        const content = contents[index]!;
-        if (content === null) {
-          unavailableNodemapPaths.add(path);
-        } else {
-          unavailableNodemapPaths.delete(path);
-          if (isDocumentWithheld(path, content)) nodemapFiles[path] = content;
-        }
-      }
+      nodemapDirs[dir] = await listDirectory(dir);
     }
   }
 
-  return { nodemapFiles, nodemapDirs, unavailableNodemapPaths: [...unavailableNodemapPaths] };
+  return { nodemapFiles, nodemapDirs };
 }

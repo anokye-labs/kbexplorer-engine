@@ -116,7 +116,7 @@ export {
 export type { RepoCoords, ValidationResult, SourceEditHandoff } from './source-edit';
 
 // -- access.ts ----------------------------------------------------------------
-export { isAccessWithheld, filterAccessWithheld, parseAccessLabel, readAccessLabel } from './access';
+export { isAccessWithheld, filterAccessWithheld, parseAccessLabel } from './access';
 
 // -- transforms.ts --------------------------------------------------------------
 export {

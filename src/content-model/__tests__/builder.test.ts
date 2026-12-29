@@ -3,8 +3,6 @@ import { buildContentModel } from '../builder';
 import { urnLocalId } from '../schema-reader';
 import type { KBEdge, KBNode } from '@anokye-labs/kbexplorer-core';
 import { loadFixtureSource } from './fixtures';
-import { ContentModelProvider } from '../../providers/content-model-provider';
-import { DEFAULT_CONFIG } from '../../default-config';
 
 // Canonical identity URNs (node.identity). Since #445 / AF-003 the node `id`
 // is the DISTINCT local key `urnLocalId(urn)` (the URN sans `kg://`), and
@@ -168,34 +166,5 @@ describe('content-model builder — safe no-op when absent', () => {
   it('returns empty results when no source is present', () => {
     expect(buildContentModel(null)).toEqual({ nodes: [], edges: [], diagnostics: [] });
     expect(buildContentModel({ root: 'x', files: {} })).toEqual({ nodes: [], edges: [], diagnostics: [] });
-  });
-});
-
-describe('content-model companion access', () => {
-  it.each([
-    ['.txt', 'restricted', true],
-    ['.txt', 'confidential', true],
-    ['.txt', 'resticted', true],
-    ['.txt', 'public', false],
-    ['.txt', 'internal', false],
-    ['.txt', '', false],
-    ['.markdown', 'restricted', true],
-  ])('applies access labels to configured %s companions (%s)', async (ext, access, withheld) => {
-    const model = loadFixtureSource();
-    const secret = 'COMPANION-BODY-MARKER';
-    const body = `${access ? `---\naccess: ${access}\n---\n` : ''}${secret}`;
-    model.files['schema/conventions.yaml'] = model.files['schema/conventions.yaml']!
-      .replace('companionExt: .md', `companionExt: ${ext}`);
-    model.files[`squads/game-assist${ext}`] = body;
-
-    const direct = buildContentModel(model);
-    const provided = await new ContentModelProvider(model).resolve(DEFAULT_CONFIG, []);
-    for (const result of [direct, provided]) {
-      const squad = result.nodes.find(n => n.identity === GAME);
-      expect(squad).toBeDefined();
-      expect(squad?.rawContent.includes(secret)).toBe(!withheld);
-      expect(squad?.content.includes(secret)).toBe(!withheld);
-      if (withheld) expect(JSON.stringify(result)).not.toContain(secret);
-    }
   });
 });

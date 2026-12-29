@@ -107,11 +107,6 @@ function parseConventions(raw: string | undefined, diags: Diagnostic[]): Convent
   };
 }
 
-/** Read the storage and companion conventions from a content-model source. */
-export function readContentModelConventions(source: ContentModelSource): Conventions {
-  return parseConventions(source.files[SCHEMA_PATHS.conventions], []);
-}
-
 function parseEdges(raw: string | undefined): EdgesSpec {
   const doc = (parseYaml(raw) ?? {}) as Record<string, unknown>;
   const edges = Array.isArray(doc.edges) ? (doc.edges as EdgesSpec['edges']) : [];

@@ -19,13 +19,11 @@ import type {
   SourceConfig,
 } from '@anokye-labs/kbexplorer-core';
 import { assignIdentity } from './identity';
-import { isLabelUnrecognized, isLabelWithheld, readAccessLabel } from './access';
+import { coerceAccessLabel, isLabelWithheld, parseAccessLabel } from './access';
 import type { GHIssue, GHTreeItem } from './github-types';
 import type { EngineEnv } from './env';
 import { DEFAULT_CONFIG } from './default-config';
 import { fetchFile, fetchTree, fetchFiles, fetchIssues, type CacheStore } from './github-client';
-import { inspectListedMarkdown, warnUnreadableMarkdown } from './sources/inspect-markdown';
-import { isWithheldPath } from './withheld';
 
 const DATE_FORMAT = { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' } satisfies Intl.DateTimeFormatOptions;
 
@@ -52,7 +50,7 @@ interface AuthoredFrontmatter {
    * the synthesized identity is used, unchanged.
    */
   identity?: string;
-  /** Optional label-only access descriptor (#445) — see readAccessLabel. */
+  /** Optional label-only access descriptor (#445) — see parseAccessLabel. */
   access?: unknown;
 }
 
@@ -137,28 +135,24 @@ function parseFrontmatter(raw: string): { data: Record<string, unknown>; content
  *
  * Every path that decides whether a file may be shown reads it here, so the
  * graph, the rich-Markdown provider and the manifest agree. A byte-order mark or
- * a missing final newline doesn't hide the label. Warns when the label isn't
- * recognized, because the file is then withheld and it may be a typo.
+ * a missing final newline doesn't hide the label. A bare string is read as a
+ * classification. A value with nothing readable in it is no label, as before,
+ * but the build says so because it is probably a mistake.
  */
 export function readDocumentAccessLabel(path: string, raw: string): KBAccessLabel | undefined {
   const { data } = parseFrontmatter(`${raw.replace(/^\uFEFF/, '')}\n`);
-  if (isLabelUnrecognized(data.access)) {
-    console.warn(
-      `[kbexplorer] ${path}: access label is not recognized, ` +
-      'so this file is withheld. Use public, internal, confidential or restricted.',
-    );
+  const label = parseAccessLabel(data.access) ?? coerceAccessLabel(data.access);
+  const isBlank = data.access == null || data.access === ''
+    || (typeof data.access === 'object' && Object.keys(data.access).length === 0);
+  if (!label && !isBlank) {
+    console.warn(`[kbexplorer] ${path}: the access label can't be read, so this file is treated as unlabeled.`);
   }
-  return readAccessLabel(data.access);
-}
-
-/** True for Markdown extensions handled by content and structural providers. */
-export function isMarkdownDocument(path: string): boolean {
-  return /\.(?:m*md|mdx|markdown)$/i.test(path);
+  return label;
 }
 
 /** True when a file is Markdown and its access label withholds it. */
 export function isDocumentWithheld(path: string, raw: string): boolean {
-  return isMarkdownDocument(path) && isLabelWithheld(readDocumentAccessLabel(path, raw));
+  return /\.(?:md|mdx|markdown)$/i.test(path) && isLabelWithheld(readDocumentAccessLabel(path, raw));
 }
 
 function resolveParentRelativePath(source: string, target: string): string | undefined {
@@ -285,8 +279,7 @@ export function parseMarkdownFile(
   if (pageTheme) node.pageTheme = pageTheme;
   // Label-only access descriptor (#445): carried on the node so the assembly
   // gate (buildGraph → filterAccessWithheld) can withhold labeled-sensitive
-  // docs from render + search. Absent → unlabeled; present but unreadable →
-  // `unknown`, which is withheld.
+  // docs from render + search. Absent or unreadable → unlabeled.
   const access = readDocumentAccessLabel(path, raw);
   if (access) node.access = access;
   // An explicit frontmatter `identity` wins over the synthesized
@@ -754,20 +747,13 @@ export async function loadRepoContent(source: SourceConfig, env?: EngineEnv, cac
     knownPrNumbers,
     repoNodeId: 'repo-meta',
   }));
-  const sizes = new Map(tree.map(item => [item.path, item.size ?? 0]));
-  const inspected = await inspectListedMarkdown(tree.filter(item => !item.path.startsWith('.')), async path => {
-    const raw = path === 'README.md' ? readme : await fetchFile(source, path, env, cache).catch(() => null);
-    return raw === '' && (sizes.get(path) ?? 0) > 0 ? null : raw;
-  });
-  warnUnreadableMarkdown(inspected.unavailablePaths);
-  const withheld = new Set([...inspected.withheldPaths, ...inspected.unavailablePaths]);
-  const dirNodes = treeToNodes(tree.filter(item => !isWithheldPath(item.path, withheld)), source.repo);
+  const dirNodes = treeToNodes(tree, source.repo);
 
   nodes.push(...issueNodes);
   nodes.push(...dirNodes);
 
   // README as a single node with content-based connections
-  if (readme && !isDocumentWithheld('README.md', readme)) {
+  if (readme) {
     const readmeConns: Connection[] = [];
     const lower = readme.toLowerCase();
     const issueRefs = extractIssueRefs(readme);

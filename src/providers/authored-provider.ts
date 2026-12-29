@@ -8,7 +8,6 @@ import { isDocumentWithheld, parseMarkdownFile } from '../parser';
 import { loadNodeMap } from '../nodemap';
 import { assignIdentity } from '../identity';
 import { isRichAuthoredMarkdown } from './rich-markdown/detect';
-import { collectWithheldPaths, normalizeRepoPath, isWithheldPath } from '../withheld';
 
 export class AuthoredProvider implements GraphProvider {
   id = 'authored';
@@ -30,7 +29,6 @@ export class AuthoredProvider implements GraphProvider {
     private readonly displayPath?: (path: string) => string,
     private readonly toPhysicalPath?: (path: string) => string,
     private readonly logicalFiles?: ReadonlySet<string>,
-    private readonly knownWithheldPaths?: ReadonlySet<string>,
   ) {
     this.authoredContent = authoredContent;
     this.nodemapRaw = nodemapRaw;
@@ -66,36 +64,13 @@ export class AuthoredProvider implements GraphProvider {
     if (this.nodemapRaw) {
       // Nodemap nodes carry no access label, so a withheld file must not be
       // readable here or its text would bypass the access gate.
-      const withheld = collectWithheldPaths({
-        authoredContent: this.authoredContent,
-        nodemapRaw: this.nodemapRaw,
-        structuralFiles: {},
-        readme: null,
-        contentModel: null,
-        ...(this.nodemapFiles !== undefined ? { nodemapFiles: this.nodemapFiles } : {}),
-      }, {
-        ...(this.toPhysicalPath ? { toPhysical: this.toPhysicalPath } : {}),
-        ...(this.displayPath ? { toLogical: this.displayPath } : {}),
-      });
-      for (const path of this.knownWithheldPaths ?? []) withheld.add(normalizeRepoPath(path));
-      const filesByCanonicalPath = new Map(
-        Object.entries(this.nodemapFiles ?? {}).map(([path, raw]) => [normalizeRepoPath(path), raw]),
-      );
       const readFile = async (path: string): Promise<string | null> => {
-        const canonicalPath = normalizeRepoPath(path);
-        const raw = this.nodemapFiles?.[path] ?? filesByCanonicalPath.get(canonicalPath);
-        return raw === undefined || isWithheldPath(canonicalPath, withheld) || isDocumentWithheld(path, raw)
-          ? null
-          : raw;
+        const raw = this.nodemapFiles?.[path];
+        return raw === undefined || isDocumentWithheld(path, raw) ? null : raw;
       };
 
       const listDirectory = this.nodemapDirs
-        ? async (dir: string) => {
-          const canonicalDir = normalizeRepoPath(dir);
-          const key = Object.keys(this.nodemapDirs!).find(path => normalizeRepoPath(path) === canonicalDir);
-          return (key === undefined ? [] : this.nodemapDirs![key] ?? [])
-            .filter(item => !isWithheldPath(item.path, withheld));
-        }
+        ? async (dir: string) => this.nodemapDirs![dir] ?? []
         : undefined;
 
       const nodemapNodes = await loadNodeMap(

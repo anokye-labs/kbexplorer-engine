@@ -20,8 +20,6 @@ import type { KBConfig, KBNode, NodeSource, Connection } from '@anokye-labs/kbex
 import { buildJsonLd } from '@anokye-labs/kbexplorer-core';
 import { registerType } from '../node-types';
 import { urnIdentity } from '../identity';
-import { isLabelWithheld } from '../access';
-import { isMarkdownDocument, readDocumentAccessLabel } from '../parser';
 import {
   applyStructuredNodeMap,
   parseStructuredNodeMap,
@@ -398,8 +396,6 @@ export function buildStructuralFileNode(
   physicalPath: string = path,
 ): KBNode | null {
   if (typeof content !== 'string') return null;
-  if ((isMarkdownDocument(path) || isMarkdownDocument(physicalPath)) &&
-      isLabelWithheld(readDocumentAccessLabel(isMarkdownDocument(path) ? path : physicalPath, content))) return null;
   if (isWorkflow(path)) return buildWorkflowNode(path, content, repoNodeId);
   if (isAction(path)) return buildActionNode(path, content, repoNodeId);
   if (isSkill(path)) return buildSkillNode(path, content, repoNodeId);
