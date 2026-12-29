@@ -245,6 +245,61 @@ describe('withheld paths across repository inventories', () => {
     expect(JSON.stringify(manifest)).not.toContain('secret.md');
   });
 
+  it('clears unavailable theme content even in an opt-in manifest', async () => {
+    const data = makeData({
+      themeFilePath: './docs/theme.md',
+      themeFileRaw: 'UNAVAILABLE-THEME-RAW',
+      unavailableNodemapPaths: ['docs//theme.md'],
+    });
+
+    for (const includeWithheld of [false, true]) {
+      const manifest = await buildManifest(sourceFor(data), { includeWithheld });
+      expect(manifest.themeFileRaw).toBeUndefined();
+      expect(JSON.stringify(manifest)).not.toContain('UNAVAILABLE-THEME-RAW');
+    }
+  });
+
+  it('preserves inventory-only withholding in opt-in snapshots but never publication snapshots', async () => {
+    const data = makeData({
+      tree: [
+        { path: 'docs/secret.md', type: 'blob' },
+        { path: 'docs/open.md', type: 'blob' },
+        { path: 'docs/unavailable.md', type: 'blob' },
+      ],
+      nodemapFiles: {},
+      nodemapDirs: {
+        docs: [
+          { path: 'docs/secret.md', type: 'blob' },
+          { path: 'docs/open.md', type: 'blob' },
+          { path: 'docs/unavailable.md', type: 'blob' },
+        ],
+      },
+      withheldPaths: ['./docs/secret.md', 'docs/unavailable.md'],
+      unavailableNodemapPaths: ['docs//unavailable.md'],
+    });
+    const input = sourceFor(data);
+    const manifest = await buildManifest(input, { includeWithheld: true });
+    expect(manifest.withheldPaths).toEqual(['./docs/secret.md']);
+    expect(JSON.stringify(manifest)).not.toContain('unavailable.md');
+
+    const roundTrip = new ManifestSource(manifest, DEFAULT_CONFIG);
+    const roundTripData = await roundTrip.getRepoData();
+    expect(roundTripData.withheldPaths).toEqual(['./docs/secret.md']);
+    const registry = new ProviderRegistry();
+    registerProviders(registry, roundTripData);
+    const files = await registry.get('files')!.resolve(DEFAULT_CONFIG, []);
+    const authored = await registry.get('authored')!.resolve(DEFAULT_CONFIG, []);
+    expect(JSON.stringify([files, authored])).not.toContain('secret.md');
+    expect(JSON.stringify([files, authored])).toContain('open.md');
+
+    for (const source of [input, roundTrip]) {
+      const published = await buildManifest(source);
+      expect(published.withheldPaths).toBeUndefined();
+      expect(JSON.stringify(published)).not.toContain('secret.md');
+      expect(JSON.stringify(published)).not.toContain('unavailable.md');
+    }
+  });
+
   it('omits unreadable explicit and globbed Markdown paths from inventories', async () => {
     const source = new FileSystemSource('/unused', {
       tree: [

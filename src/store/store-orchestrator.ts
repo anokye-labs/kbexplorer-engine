@@ -53,7 +53,7 @@ export async function orchestrateWithProviderResultStore(
       continue;
     }
 
-    const result = await provider.resolve(config, allNodes);
+    const result = await provider.resolve(config, filterAccessWithheld(allNodes));
     allNodes.push(...result.nodes);
     const value: ProviderResult = cloneProviderResult({ nodes: allNodes, edges: [] });
     await store.put({

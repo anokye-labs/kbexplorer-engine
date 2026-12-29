@@ -85,7 +85,7 @@ describe('graph store fingerprints', () => {
       });
       expect(explicitDefault).toEqual(before);
       expect(after.contentHash.digest).not.toBe(before.contentHash.digest);
-      expect(after.variant).toContain('template-graph-derivation-v9');
+      expect(after.variant).toContain('template-graph-derivation-v10');
     }
     const before = await buildProviderResultCacheKey(source, config, data, 'work');
     const after = await buildProviderResultCacheKey(source, config, data, 'work', undefined, {

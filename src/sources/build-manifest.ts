@@ -130,6 +130,8 @@ function omitUnavailableNodemapPaths(data: RepoData): RepoData {
     structuralFiles: keepFiles(data.structuralFiles),
     tree: keepItems(data.tree),
     readme: isWithheldPath('README.md', unavailable) ? null : data.readme,
+    ...(data.themeFilePath && isWithheldPath(data.themeFilePath, unavailable) ? { themeFileRaw: null } : {}),
+    ...(data.withheldPaths ? { withheldPaths: data.withheldPaths.filter(path => !isWithheldPath(path, unavailable)) } : {}),
     ...(data.nodemapFiles ? { nodemapFiles: keepFiles(data.nodemapFiles) } : {}),
     ...(data.nodemapDirs
       ? {
@@ -197,6 +199,7 @@ export async function buildManifest(
   if (Object.keys(data.structuralFiles).length > 0) manifest.structuralFiles = data.structuralFiles;
   if (data.contentModel) manifest.contentModel = data.contentModel;
   if (data.themeFileRaw) manifest.themeFileRaw = data.themeFileRaw;
+  if (options.includeWithheld && data.withheldPaths?.length) manifest.withheldPaths = data.withheldPaths;
 
   if (options.augmentFrom) {
     const live = await options.augmentFrom.getRepoData();

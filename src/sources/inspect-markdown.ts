@@ -47,9 +47,16 @@ export async function inspectListedMarkdown(
   tree: ReadonlyArray<{ path: string; type: 'blob' | 'tree' }>,
   read: ReadFile,
 ): Promise<{ withheldPaths: string[]; unavailablePaths: string[] }> {
+  const seen = new Set<string>();
   const paths = tree
     .filter(item => item.type === 'blob' && isMarkdownDocument(item.path))
-    .map(item => item.path);
+    .map(item => item.path)
+    .filter(path => {
+      const canonicalPath = normalizeRepoPath(path);
+      if (seen.has(canonicalPath)) return false;
+      seen.add(canonicalPath);
+      return true;
+    });
   const contents = await mapBounded(paths, read);
   const withheldPaths: string[] = [];
   const unavailablePaths: string[] = [];
@@ -63,8 +70,10 @@ export async function inspectListedMarkdown(
 
 /** Say how many files were withheld only because they could not be read. */
 export function warnUnreadableMarkdown(paths: readonly string[]): void {
-  if (paths.length === 0) return;
+  const uniquePaths = new Set(paths.map(normalizeRepoPath));
+  if (uniquePaths.size === 0) return;
+  const count = uniquePaths.size;
   console.warn(
-    `[kbexplorer] Could not read ${paths.length} Markdown file${paths.length === 1 ? '' : 's'} to check access, so ${paths.length === 1 ? 'it is' : 'they are'} withheld.`,
+    `[kbexplorer] Could not read ${count} Markdown file${count === 1 ? '' : 's'} to check access, so ${count === 1 ? 'it is' : 'they are'} withheld.`,
   );
 }

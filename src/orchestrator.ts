@@ -27,7 +27,7 @@ export async function collectProviderNodes(
   const allNodes: KBNode[] = [];
 
   for (const provider of providers) {
-    const result = await provider.resolve(config, allNodes);
+    const result = await provider.resolve(config, filterAccessWithheld(allNodes));
     allNodes.push(...result.nodes);
   }
 

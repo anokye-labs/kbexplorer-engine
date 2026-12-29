@@ -147,6 +147,39 @@ describe('cluster extraction — access render-gate', () => {
   });
 });
 
+describe('provider dependencies — access render-gate', () => {
+  it('does not pass withheld nodes to dependent providers', async () => {
+    let dependentInput: KBNode[] = [];
+    const registry = new ProviderRegistry();
+    registry.register({
+      id: 'source',
+      name: 'Source',
+      async resolve(): Promise<ProviderResult> {
+        return {
+          nodes: [
+            makeNode('secret', { access: { classification: 'restricted' } }),
+            makeNode('open'),
+          ],
+          edges: [],
+        };
+      },
+    });
+    registry.register({
+      id: 'dependent',
+      name: 'Dependent',
+      dependencies: ['source'],
+      async resolve(_config, existingNodes): Promise<ProviderResult> {
+        dependentInput = existingNodes;
+        return { nodes: [], edges: [] };
+      },
+    });
+
+    await orchestrate(registry, { clusters: {} } as unknown as KBConfig);
+
+    expect(dependentInput.map(node => node.id)).toEqual(['open']);
+  });
+});
+
 describe('authored frontmatter → access label (end to end)', () => {
   it('parses a frontmatter access label onto the node and the gate withholds it', () => {
     const raw = [

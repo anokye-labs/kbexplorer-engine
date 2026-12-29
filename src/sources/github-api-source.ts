@@ -54,6 +54,7 @@ import { globToRegex } from '../glob';
 import type { EngineEnv } from '../env';
 import type { RepoData, RepoSource, RepoSourceOptions, RepoPullRequest, RepoMetadata } from './repo-data';
 import { planPathMapping, toLogicalPath } from '../path-mapping';
+import { normalizeRepoPath } from '../withheld';
 
 export type ResolutionPreset = 'summary' | 'standard' | 'full';
 
@@ -537,13 +538,9 @@ export class GitHubApiSource implements RepoSource {
 
       const nodemapRaw = await nodemapRawPromise;
       const readme = await readmePromise;
-      const sizes = new Map(tree.map(item => [item.path, item.size ?? 0]));
-      const readForAccess = createCachedReader(
-        async path => {
-          const content = await fetchFile(source, path, env, cache).catch(() => null);
-          // The contents API returns no content for large files, which hides their label.
-          return content === '' && (sizes.get(path) ?? 0) > 0 ? null : content;
-        },
+      const sizes = new Map(tree.map(item => [normalizeRepoPath(item.path), item.size ?? 0]));
+      const readCached = createCachedReader(
+        path => fetchFile(source, path, env, cache).catch(() => null),
         authoredContent,
         structuralFiles,
         Object.fromEntries(
@@ -551,6 +548,11 @@ export class GitHubApiSource implements RepoSource {
         ),
         readme === null ? {} : { 'README.md': readme },
       );
+      const readForAccess = async (path: string): Promise<string | null> => {
+        const content = await readCached(path);
+        // The contents API returns no content for large files, which hides their label.
+        return content === '' && (sizes.get(normalizeRepoPath(path)) ?? 0) > 0 ? null : content;
+      };
       if (nodemapRaw !== null) {
         try {
           const collected = await collectNodemapData(

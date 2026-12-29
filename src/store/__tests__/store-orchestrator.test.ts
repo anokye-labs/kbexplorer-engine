@@ -10,6 +10,7 @@ import type {
 } from '@anokye-labs/kbexplorer-core';
 import { ProviderRegistry, type GraphProvider, type ProviderResult } from '../../providers';
 import { orchestrateWithProviderResultStore } from '../store-orchestrator';
+import { GRAPH_STORE_DERIVATION_VERSION, hashProviderResultPrefix } from '../fingerprint';
 
 const key: GraphStoreCacheKey = {
   scope: 'provider-result',
@@ -156,6 +157,109 @@ describe('orchestrateWithProviderResultStore', () => {
     expect(provider.calls).toBe(0);
     expect(graph.nodes.map(n => n.id)).toEqual(['from-cache']);
     expect(store.putCount).toBe(0);
+  });
+
+  it('does not pass withheld nodes from a cached prefix to dependent providers', async () => {
+    let dependentInput: KBNode[] = [];
+    const source: GraphProvider = {
+      id: 'source',
+      name: 'Source',
+      async resolve(): Promise<ProviderResult> {
+        throw new Error('The cached source provider should not run');
+      },
+    };
+    const dependent: GraphProvider = {
+      id: 'dependent',
+      name: 'Dependent',
+      dependencies: ['source'],
+      async resolve(_config, existingNodes): Promise<ProviderResult> {
+        dependentInput = existingNodes;
+        return { nodes: [], edges: [] };
+      },
+    };
+    const registry = new ProviderRegistry();
+    registry.register(source);
+    registry.register(dependent);
+    const store = new MemoryGraphStore();
+    store.entries.set('source:source', {
+      key: keyFor('source'),
+      value: {
+        nodes: [
+          { ...node('secret-cache'), access: { classification: 'restricted' } },
+          node('open-cache'),
+        ],
+        edges: [],
+      },
+    });
+
+    await orchestrateWithProviderResultStore(
+      registry,
+      config,
+      { readme: null },
+      store,
+      async providerId => keyFor(providerId),
+    );
+
+    expect(dependentInput.map(cachedNode => cachedNode.id)).toEqual(['open-cache']);
+  });
+
+  it('misses stale dependent cache entries after restoring a current prefix', async () => {
+    const source: GraphProvider = {
+      id: 'source',
+      name: 'Source',
+      async resolve(): Promise<ProviderResult> {
+        throw new Error('The cached source provider should not run');
+      },
+    };
+    let dependentCalls = 0;
+    let dependentInput: KBNode[] = [];
+    const dependent: GraphProvider = {
+      id: 'dependent',
+      name: 'Dependent',
+      dependencies: ['source'],
+      async resolve(_config, existingNodes): Promise<ProviderResult> {
+        dependentCalls++;
+        dependentInput = existingNodes;
+        return { nodes: [node('fresh-dependent')], edges: [] };
+      },
+    };
+    const registry = new ProviderRegistry();
+    registry.register(source);
+    registry.register(dependent);
+    const store = new MemoryGraphStore();
+    const prefix = [
+      { ...node('secret-cache'), access: { classification: 'restricted' } },
+      node('open-cache'),
+    ];
+    const versionedKey = (
+      providerId: string,
+      version: string,
+      previousContentHash?: GraphStoreCacheKey['contentHash'],
+    ) => keyFor(providerId, `${version}:${providerId}:${previousContentHash?.digest ?? 'root'}`);
+    const currentPrefixKey = versionedKey('source', GRAPH_STORE_DERIVATION_VERSION);
+    store.entries.set(`source:${currentPrefixKey.contentHash.digest}`, {
+      key: currentPrefixKey,
+      value: { nodes: prefix, edges: [] },
+    });
+    const previousContentHash = await hashProviderResultPrefix('source', prefix);
+    const staleDependentKey = versionedKey('dependent', 'template-graph-derivation-v9', previousContentHash);
+    store.entries.set(`dependent:${staleDependentKey.contentHash.digest}`, {
+      key: staleDependentKey,
+      value: { nodes: [...prefix, node('stale-dependent')], edges: [] },
+    });
+
+    const graph = await orchestrateWithProviderResultStore(
+      registry,
+      config,
+      { readme: null },
+      store,
+      async (providerId, previousHash) =>
+        versionedKey(providerId, GRAPH_STORE_DERIVATION_VERSION, previousHash),
+    );
+
+    expect(dependentCalls).toBe(1);
+    expect(dependentInput.map(cachedNode => cachedNode.id)).toEqual(['open-cache']);
+    expect(graph.nodes.map(cachedNode => cachedNode.id)).toEqual(['open-cache', 'fresh-dependent']);
   });
 
   it('runs providers on miss and writes transformed provider results', async () => {
