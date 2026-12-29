@@ -188,6 +188,23 @@ describe('readAccessLabel — fails closed', () => {
     },
   );
 
+  // Core 0.6.0 drops the unreadable half and keeps the rest, which would show these.
+  it.each([
+    [{ classification: { restricted: null } }],
+    [{ classification: ['restricted'], visibility: 'public' }],
+    [{ classification: 'public', visibility: ['private'] }],
+    [{ classification: 'constructor' }],
+    [{ classification: 'public', visibility: 'constructor' }],
+    [{ labels: 'restricted' }],
+  ])('withholds the partly unreadable label %j', (value) => {
+    expect(isAccessWithheld({ access: value as unknown as KBAccessLabel })).toBe(true);
+  });
+
+  it('still shows a label whose other fields are blank', () => {
+    const access = { classification: 'public', visibility: '', labels: [] } as unknown as KBAccessLabel;
+    expect(isAccessWithheld({ access })).toBe(false);
+  });
+
   it('reads a cyclic object as unknown without recursing forever', () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
