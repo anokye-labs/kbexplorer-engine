@@ -17,6 +17,7 @@ const movedPaths = [
   'public/config.json',
   'src/App.tsx',
   'src/main.tsx',
+  'src/notes.md',
   'src/engine/graph.ts',
   'src/views/reading/View.tsx',
 ];
@@ -45,12 +46,15 @@ See [the view](../${spelling}src/views/reading/View.tsx).`,
     connections: imports
   - id: app
     file: ${at('src/App.tsx')}
+  - id: notes
+    file: ${at('src/notes.md')}
   - id: engine
     directory: ${at('src/engine')}
 `,
     nodemapFiles: {
       [at('src/main.tsx')]: "import App from './App';",
       [at('src/App.tsx')]: 'export default 1;',
+      [at('src/notes.md')]: '# Notes\\n\\nDocument.',
     },
     nodemapDirs: { [at('src/engine')]: [{ path: at('src/engine/graph.ts'), type: 'blob' }] },
     listFiles: async () => [],
@@ -189,6 +193,8 @@ Holder.`;
     expect(source('dir-src')).toEqual({ type: 'file', path: `${app}src` });
     expect(source('dir-content')).toEqual({ type: 'file', path: 'content' });
     expect(source('app')).toEqual({ type: 'file', path: `${app}src/App.tsx` });
+    expect(source('notes')).toEqual({ type: 'authored', file: `${app}src/notes.md` });
+    expect(graph.nodes.find(node => node.id === 'notes')?.identity).toBe('urn:file:src/notes.md');
     expect(source('gh-action-src-tools-action-yml')).toMatchObject({ ref: `${app}src/tools/action.yml` });
     const modelFiles = graph.nodes.flatMap(n => (n.sourceFile ? [n.sourceFile.path] : []));
     expect(modelFiles.length).toBeGreaterThan(0);

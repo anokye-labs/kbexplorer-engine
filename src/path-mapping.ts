@@ -164,15 +164,21 @@ export function planPathMapping(
         for (const node of nodes) {
           node.connections = canonicalConnections(node.connections, toLogical, fileTreeIds);
           if (node.parent) node.parent = translateTarget(node.parent, toLogical, fileTreeIds).to;
-          if (node.identity?.startsWith('urn:file:') && node.source.type === 'file') {
-            const sourcePath = node.source.path;
-            const logical = toLogical(sourcePath);
-            if (
-              logical !== sourcePath
-              && node.identity === `urn:file:${sourcePath}`
-              && (fileTreeIds.has(`file-${logical}`) || fileTreeIds.has(`dir-${logical}`))
-            ) {
-              node.identity = `urn:file:${logical}`;
+          if (node.identity?.startsWith('urn:file:')) {
+            const sourcePath = node.source.type === 'file'
+              ? node.source.path
+              : node.source.type === 'authored'
+                ? node.source.file
+                : undefined;
+            if (sourcePath) {
+              const logical = toLogical(sourcePath);
+              if (
+                logical !== sourcePath
+                && node.identity === `urn:file:${sourcePath}`
+                && (fileTreeIds.has(`file-${logical}`) || fileTreeIds.has(`dir-${logical}`))
+              ) {
+                node.identity = `urn:file:${logical}`;
+              }
             }
           }
           if (node.provider === 'files' && node.source.type === 'file') {
