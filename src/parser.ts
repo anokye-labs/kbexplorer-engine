@@ -158,7 +158,7 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
   const connectedTo = new Set(connections.map(c => c.to));
   for (const m of content.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
     const rawTarget = m[2]!.trim();
-    if (rawTarget.startsWith('http') || rawTarget.startsWith('#') || rawTarget.startsWith('/')) continue;
+    if (/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(rawTarget) || rawTarget.startsWith('#') || rawTarget.startsWith('/')) continue;
     const target = resolveParentRelativePath(path, rawTarget);
     if (!target) continue;
     if (target.match(/\.(png|jpg|jpeg|gif|svg|webp)$/i)) continue;
@@ -168,15 +168,16 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
   }
 
   // Extract file path references: src/path/file.ts, scripts/file.js, etc.
-  for (const m of content.matchAll(/(?<![\w@./:-])[\w@.-]+(?:\/[\w@.-]+)+/g)) {
-    const candidate = m[0].startsWith('./') ? m[0].slice(2) : m[0];
+  for (const m of content.matchAll(/(?<![\p{L}\p{N}\p{M}_@.+/-])(?:(?:https?:|[a-z][a-z\d+.-]*:\/\/)[^\s<>()`"']+|\/?[\p{L}\p{N}\p{M}_@.+-]+(?:\/[\p{L}\p{N}\p{M}_@.+-]+)+)/giu)) {
+    if (/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(m[0])) continue;
+    const candidate = m[0].startsWith('./') ? m[0].slice(2) : m[0].replace(/^\//, '');
     let end = candidate.length;
     while (candidate[end - 1] === '.') end--;
     const filePath = resolveParentRelativePath(path, candidate.slice(0, end));
     if (!filePath) continue;
     const parts = filePath.split('/');
     if (!parts.slice(0, -1).some(part => ['src', 'scripts', 'content', 'public'].includes(part))) continue;
-    if (!/\.\w+$/.test(parts[parts.length - 1]!)) continue;
+    if (!/\.[\p{L}\p{N}_]+$/u.test(parts[parts.length - 1]!)) continue;
     const fileNodeId = `file-${filePath}`;
     if (connectedTo.has(fileNodeId)) continue;
     connections.push({ to: fileNodeId, type: 'references', description: `References ${filePath}`, source: 'inferred' });

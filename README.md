@@ -72,7 +72,7 @@ limit attach to the deepest emitted group. It is also available through
 `new FilesProvider(tree, repo, excludePaths, options.fileTree)`, and
 `treeToNodes(tree, repo, excludePaths, options.fileTree)`. Existing calls need no
 migration. SQLite provider caches include the grouping option and use derivation
-version `template-graph-derivation-v4` to invalidate pre-fix results.
+version `template-graph-derivation-v6` to invalidate pre-fix results.
 
 **Template integration / release status (#63):** this change is unreleased;
 the current package version is `0.1.1`. The planned release required for

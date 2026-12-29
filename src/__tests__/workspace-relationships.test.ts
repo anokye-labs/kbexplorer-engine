@@ -88,6 +88,57 @@ describe('workspace-nested graph relationships', () => {
   });
 
   it.each([
+    'packages/template+atlas/src/App.tsx',
+    'packages/templáte/src/App.tsx',
+    'packages/templa\u0301te/src/App.tsx',
+    'src/C++.tsx',
+  ])('retains special path characters in %s without linking a suffix', target => {
+    const node = parseMarkdownFile('content/page.md', `Uses \`${target}\`.`);
+    const suffix = target.slice(target.indexOf('src/'));
+    const tree = [target, suffix].map(path => ({
+      path, type: 'blob' as const, mode: '', sha: '', url: '',
+    }));
+    const graph = buildGraph([node, ...treeToNodes(tree, 'template')], []);
+    expect(node.connections.filter(c => c.type === 'references').map(c => c.to))
+      .toEqual([`file-${target}`]);
+    expect(graph.edges.filter(e => e.from === node.id && e.type === 'references').map(e => e.to))
+      .toEqual([`file-${target}`]);
+  });
+
+  it.each([
+    ['/src/App.tsx', 'src/App.tsx'],
+    ['entry:src/App.tsx', 'src/App.tsx'],
+    ['entry:/src/App.tsx', 'src/App.tsx'],
+    ['/packages/template-atlas/src/App.tsx', 'packages/template-atlas/src/App.tsx'],
+    ['entry:packages/template-atlas/src/App.tsx', 'packages/template-atlas/src/App.tsx'],
+    ['entry:/packages/template-atlas/src/App.tsx', 'packages/template-atlas/src/App.tsx'],
+  ])(
+    'extracts %s as %s', (reference, target) => {
+      const node = parseMarkdownFile('content/page.md', reference);
+      expect(node.connections.filter(c => c.type === 'references').map(c => c.to))
+        .toEqual([`file-${target}`]);
+      const tree = [{ path: target, type: 'blob' as const, mode: '', sha: '', url: '' }];
+      const graph = buildGraph([node, ...treeToNodes(tree, 'template')], []);
+      expect(graph.edges).toContainEqual(expect.objectContaining({
+        from: node.id, to: `file-${target}`, type: 'references',
+      }));
+    },
+  );
+
+  it('does not infer file paths from URLs even when corresponding nodes exist', () => {
+    const node = parseMarkdownFile('content/page.md', [
+      'https://example.test/src/Remote.tsx',
+      'https://example.test:8080/src/Remote.tsx?next=src/App.tsx',
+      'ftp://example.test/src/Remote.tsx',
+      'HTTPS:src/Remote.tsx',
+      '[Remote](https://example.test/src/Remote.tsx)',
+      '[Remote](ftp://example.test/src/Remote.tsx)',
+      '[Remote](HTTPS:src/Remote.tsx)',
+    ].join('\n'));
+    expect(node.connections.filter(c => c.type === 'references')).toEqual([]);
+  });
+
+  it.each([
     ['content/page.md', '../src/App.tsx', 'src/App.tsx'],
     ['packages/template-atlas/content/page.md', '../src/App.tsx', 'packages/template-atlas/src/App.tsx'],
     ['packages/@scope/template-atlas/content/guides/page.md', '../../src/App.tsx', 'packages/@scope/template-atlas/src/App.tsx'],

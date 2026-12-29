@@ -6,6 +6,7 @@ import {
 import type { RepoData, RepoSource } from '../sources/repo-data';
 import type { FileTreeOptions } from '../parser';
 
+// v6: preserve special characters and restore root and colon-delimited references.
 // v5: parent-relative authored references resolve against their source directory.
 // v4: workspace path references and configurable file-tree depth change provider results.
 // v3: #452 — the shared defensive markdown renderer switched from escape-all to
@@ -20,7 +21,7 @@ import type { FileTreeOptions } from '../parser';
 // changed derived content HTML for the same inputs, and authored docs now
 // derive an `access` label from frontmatter. Persisted v1 provider results
 // would replay pre-sanitizer HTML and unlabeled nodes, so they must miss.
-export const GRAPH_STORE_DERIVATION_VERSION = 'template-graph-derivation-v5';
+export const GRAPH_STORE_DERIVATION_VERSION = 'template-graph-derivation-v6';
 export const GRAPH_STORE_PROVIDER_ID = 'provider-pipeline';
 
 export function buildProviderResultCacheKey(
