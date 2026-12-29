@@ -1,4 +1,5 @@
-import { isDocumentWithheld } from './parser';
+import { isLabelWithheld } from './access';
+import { isDocumentWithheld, readDocumentAccessLabel } from './parser';
 import type { ContentModelSource } from './content-model';
 
 /** Normalize equivalent repository-relative POSIX spellings without resolving above the root. */
@@ -31,7 +32,11 @@ export function collectWithheldPaths(data: {
     [...(data.unavailableNodemapPaths ?? []), ...(data.withheldPaths ?? [])].map(normalizeRepoPath),
   );
   const inspectedContent = new Map<string, Set<string>>();
-  const addWithheldFiles = (files: Record<string, string> | undefined, prefix = '') => {
+  const addWithheldFiles = (
+    files: Record<string, string> | undefined,
+    prefix = '',
+    isWithheldDocument = isDocumentWithheld,
+  ) => {
     if (!files || typeof files !== 'object' || Array.isArray(files)) return;
     for (const [path, raw] of Object.entries(files)) {
       const fullPath = normalizeRepoPath(prefix ? `${prefix}/${path}` : path);
@@ -42,11 +47,14 @@ export function collectWithheldPaths(data: {
       }
       if (pathContent.has(raw)) continue;
       pathContent.add(raw);
-      if (isDocumentWithheld(fullPath, raw)) withheld.add(fullPath);
+      if (isWithheldDocument(fullPath, raw)) withheld.add(fullPath);
     }
   };
 
-  addWithheldFiles(data.authoredContent);
+  // AuthoredProvider parses every authoredContent entry as Markdown, regardless
+  // of its extension, so its access labels must also be inventoried unconditionally.
+  addWithheldFiles(data.authoredContent, '', (path, raw) =>
+    isLabelWithheld(readDocumentAccessLabel(path, raw)));
   addWithheldFiles(data.nodemapFiles ?? {});
   addWithheldFiles(data.structuralFiles);
   if (data.readme !== null) addWithheldFiles({ 'README.md': data.readme });

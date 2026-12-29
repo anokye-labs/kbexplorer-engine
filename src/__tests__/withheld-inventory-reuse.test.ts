@@ -105,14 +105,30 @@ describe('withheld inventory reuse', () => {
     );
   });
 
-  it('inspects repeated identical content for a canonical path only once across maps', () => {
+  it('inspects repeated authored content once across maps, including arbitrary extensions', () => {
     const data = makeData();
+    const raw = '---\naccess: restricted\n---\nPrivate non-Markdown extension\n';
+    data.authoredContent = { 'docs/private.txt': raw };
+    data.nodemapFiles = { './docs/private.txt': raw };
+    data.structuralFiles = { 'docs//private.txt': raw };
+    data.readme = null;
+    const readLabel = vi.spyOn(parser, 'readDocumentAccessLabel');
+
+    expect(withheld.collectWithheldPaths(data)).toEqual(new Set(['docs/private.txt']));
+    expect(readLabel).toHaveBeenCalledOnce();
+    expect(readLabel).toHaveBeenCalledWith('docs/private.txt', raw);
+  });
+
+  it('inspects repeated Markdown content for a canonical path only once across maps', () => {
+    const data = makeData();
+    data.authoredContent = { 'docs/private.md': restricted };
     data.nodemapFiles = { './docs/private.md': restricted };
     data.structuralFiles = { 'docs//private.md': restricted };
     data.readme = null;
-    const inspect = vi.spyOn(parser, 'isDocumentWithheld');
+    const readLabel = vi.spyOn(parser, 'readDocumentAccessLabel');
 
     expect(withheld.collectWithheldPaths(data)).toEqual(new Set(['docs/private.md']));
-    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(readLabel).toHaveBeenCalledOnce();
+    expect(readLabel).toHaveBeenCalledWith('docs/private.md', restricted);
   });
 });

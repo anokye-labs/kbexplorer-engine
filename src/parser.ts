@@ -755,7 +755,7 @@ export async function loadRepoContent(source: SourceConfig, env?: EngineEnv, cac
     repoNodeId: 'repo-meta',
   }));
   const sizes = new Map(tree.map(item => [item.path, item.size ?? 0]));
-  const inspected = await inspectListedMarkdown(tree, async path => {
+  const inspected = await inspectListedMarkdown(tree.filter(item => !item.path.startsWith('.')), async path => {
     const raw = path === 'README.md' ? readme : await fetchFile(source, path, env, cache).catch(() => null);
     return raw === '' && (sizes.get(path) ?? 0) > 0 ? null : raw;
   });

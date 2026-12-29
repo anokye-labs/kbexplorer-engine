@@ -45,7 +45,7 @@ import {
   type GHBranchInfo,
 } from '../github-client';
 import type { GHIssue, GHTreeItem, GHCommit, GHRelease } from '../github-types';
-import { loadConfig } from '../parser';
+import { isMarkdownDocument, loadConfig } from '../parser';
 import type { ContentModelSource } from '../content-model';
 import { hasExplicitStructuredContentPath, resolveStructuredContentPath } from '../structured-content';
 import { createCachedReader, inspectListedMarkdown, warnUnreadableMarkdown } from './inspect-markdown';
@@ -204,15 +204,30 @@ export class GitHubApiSource implements RepoSource {
       }
 
       if (data.nodemapRaw && mapping) {
+        const listedMarkdown = new Set(
+          data.tree
+            .filter(item => item.type === 'blob' && isMarkdownDocument(item.path))
+            .map(item => normalizeRepoPath(item.path)),
+        );
+        const withheld = new Set((data.withheldPaths ?? []).map(normalizeRepoPath));
+        const unreadable = new Set((data.unreadableListedPaths ?? []).map(normalizeRepoPath));
         const collected = await collectNodemapData(
           data.nodemapRaw,
           data.tree,
           async path =>
-            data.nodemapFiles[path] ??
+            nodemapFiles[path] ??
+            authoredContent[path] ??
+            structuralFiles[path] ??
             await fetchFile(this.source, path, this.env, this.cache).catch(() => null),
           async dir => data.nodemapDirs[dir] ?? await this.listNodemapDirFromTree(data.tree, dir),
           mapping.toPhysical,
           mapping.toLogical,
+          async path => {
+            const canonicalPath = normalizeRepoPath(path);
+            if (!listedMarkdown.has(canonicalPath)) return undefined;
+            if (unreadable.has(canonicalPath)) return 'unavailable';
+            return withheld.has(canonicalPath) ? 'withheld' : 'public';
+          },
         );
         nodemapFiles = collected.nodemapFiles;
         nodemapDirs = collected.nodemapDirs;
@@ -569,6 +584,7 @@ export class GitHubApiSource implements RepoSource {
         }
       }
 
+      readCached.setCachingEnabled(false);
       const inspected = await inspectListedMarkdown(tree, readForAccess);
       withheldPaths = inspected.withheldPaths;
       unreadableListedPaths = inspected.unavailablePaths;
