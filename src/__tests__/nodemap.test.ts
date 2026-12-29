@@ -145,6 +145,34 @@ describe('loadNodeMap — merge files', () => {
 
     expect(nodes).toHaveLength(0);
   });
+
+  it('uses the first included file as the merged node source when earlier files are missing', async () => {
+    const yml = yamlNodes(`  - id: merged
+    files:
+      - missing.ts
+      - included.ts`);
+    const read = mockReadFile({ 'included.ts': 'export const included = true;' });
+    const nodes = await loadNodeMap(yml, read);
+
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]!.source).toEqual({ type: 'file', path: 'included.ts' });
+  });
+
+  it('uses the first included file as the merged node source when earlier files are withheld', async () => {
+    const yml = yamlNodes(`  - id: merged
+    files:
+      - withheld.md
+      - included.ts`);
+    const read = mockReadFile({
+      'withheld.md': '---\naccess: confidential\n---\n\nPrivate content.',
+      'included.ts': 'export const included = true;',
+    });
+    const nodes = await loadNodeMap(yml, read);
+
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]!.source).toEqual({ type: 'file', path: 'included.ts' });
+    expect(nodes[0]!.rawContent).not.toContain('Private content.');
+  });
 });
 
 // ── Glob mode ──────────────────────────────────────────────

@@ -8,7 +8,10 @@ import type { FileTreeOptions } from '../parser';
 import type { PathMapping } from '../path-mapping';
 import { collectWithheldPaths } from '../withheld';
 
-// v10: nodes from external providers carry rendered content.
+// v11: combine external provider rendering with access-filtered dependent
+// providers; v10 caches from either branch lack the other branch's changes.
+// v10: nodes from external providers carry rendered content, or dependent
+// providers no longer receive withheld nodes (depending on the branch).
 // v9: rich-Markdown, custom and unreadable access labels are now withheld;
 // cached v8 results hold nodes without the label and would keep showing them.
 // v8: consume valid URL punctuation without hiding adjacent Markdown links.
@@ -28,7 +31,7 @@ import { collectWithheldPaths } from '../withheld';
 // changed derived content HTML for the same inputs, and authored docs now
 // derive an `access` label from frontmatter. Persisted v1 provider results
 // would replay pre-sanitizer HTML and unlabeled nodes, so they must miss.
-export const GRAPH_STORE_DERIVATION_VERSION = 'template-graph-derivation-v10';
+export const GRAPH_STORE_DERIVATION_VERSION = 'template-graph-derivation-v11';
 export const GRAPH_STORE_PROVIDER_ID = 'provider-pipeline';
 
 export function buildProviderResultCacheKey(
@@ -39,10 +42,11 @@ export function buildProviderResultCacheKey(
   previousContentHash?: ContentHash,
   fileTree?: FileTreeOptions,
   pathMappings?: PathMapping[],
+  knownWithheldPaths?: ReadonlySet<string>,
 ): Promise<GraphStoreCacheKey> {
   const withheldPaths = ['files', 'authored', 'authored-rich-markdown', 'structural', 'content-model', GRAPH_STORE_PROVIDER_ID]
     .includes(providerId)
-    ? [...collectWithheldPaths(data)].sort()
+    ? [...(knownWithheldPaths ?? collectWithheldPaths(data))].sort()
     : [];
   return contentHashFor({
     ...(withheldPaths.length ? { withheldPaths } : {}),

@@ -172,8 +172,15 @@ for connection resolution. The rule is core's default policy:
 confidential, restricted, unknown, private and unrecognized labels are withheld,
 as they are in the search index. [`buildManifest`](../src/sources/build-manifest.ts)
 applies the same rule and leaves withheld documents out of the manifest, unless
-`includeWithheld` is set. This visibility filter is not a substitute for access
-control at the source, storage or application boundary.
+`includeWithheld` is set. The loader and the manifest also leave
+withheld paths out of file listings. To do that, `FileSystemSource` and
+`GitHubApiSource` read every Markdown file in the tree they list, including files
+they do not otherwise load. A file that cannot be read is withheld, with a
+warning. With the GitHub source this is one request per such file (at most eight
+at a time), so large repositories need an authenticated token to stay within rate
+limits. The direct `loadRepoContent` helper also reads listed Markdown to filter
+its tree and applies the same concurrency limit. This visibility filter is not
+a substitute for access control at the source, storage or application boundary.
 
 The [node-type registry](../src/node-types/registry.ts) stores type metadata
 including layer, cluster and viewer key. Layer resolution prefers registered
@@ -225,8 +232,10 @@ For complete repository validation or analysis, build a separate, unpublished
 manifest with `buildManifest(source, { includeWithheld: true })`. A publication
 manifest omits withheld targets, so references to them may appear broken. The
 analysis manifest can contain restricted text and filenames: do not publish it
-or expose its results to unauthorized users. Unreadable nodemap Markdown remains
-omitted even with this option.
+or expose its results to unauthorized users. Its `withheldPaths` inventory
+preserves withholding through `ManifestSource`; publication manifests never
+include that inventory. Unreadable listed Markdown remains omitted even with
+this option.
 
 [`deriveNeeds`, `compareContent` and `enrichFromManifest`](../src/catalogue/index.ts)
 are data-in/data-out catalogue helpers. CLI output, exit codes, scheduling and
@@ -257,7 +266,10 @@ provider-specific input, version constants and the preceding prefix hash
 Web Crypto `SubtleCrypto`. A cache hit validates and clones the stored result;
 transforms, cluster extraction and graph assembly run again on every load.
 When derivation behavior changes, the derivation version is part of the cache
-invalidation contract. Since `listFiles` is a function and omitted from
+invalidation contract. Withheld nodes remain in cumulative cached prefixes but
+are not passed to dependent providers; the derivation version invalidates older
+dependent results that may have incorporated withheld-node context. Since
+`listFiles` is a function and omitted from
 fingerprints, custom sources should ensure their relevant file inputs are
 represented in the serializable bundle rather than rely on hidden state.
 

@@ -32,8 +32,9 @@ import {
 import type { KBConfig, SourceConfig } from '@anokye-labs/kbexplorer-core';
 import {
   fetchIssues,
-  fetchPullRequests,
+  fetchIssuesAndPullRequests,
   fetchTree,
+  fetchRecursiveTree,
   fetchFile,
   fetchFiles,
   fetchCommits,
@@ -47,11 +48,13 @@ import type { GHIssue, GHTreeItem, GHCommit, GHRelease } from '../github-types';
 import { loadConfig } from '../parser';
 import type { ContentModelSource } from '../content-model';
 import { hasExplicitStructuredContentPath, resolveStructuredContentPath } from '../structured-content';
+import { createCachedReader, inspectListedMarkdown, warnUnreadableMarkdown } from './inspect-markdown';
 import { collectNodemapData } from '../nodemap';
 import { globToRegex } from '../glob';
 import type { EngineEnv } from '../env';
 import type { RepoData, RepoSource, RepoSourceOptions, RepoPullRequest, RepoMetadata } from './repo-data';
 import { planPathMapping, toLogicalPath } from '../path-mapping';
+import { normalizeRepoPath } from '../withheld';
 
 export type ResolutionPreset = 'summary' | 'standard' | 'full';
 
@@ -74,12 +77,16 @@ interface FetchedData {
   nodemapFiles: Record<string, string>;
   nodemapDirs: Record<string, GHTreeItem[]>;
   unavailableNodemapPaths: string[];
+  /** Listed Markdown found to be withheld, or unreadable, by {@link inspectListedMarkdown}. */
+  withheldPaths?: string[];
+  unreadableListedPaths?: string[];
 }
 
 type RepoFiles = Pick<
   FetchedData,
   | 'tree' | 'authoredContent' | 'structuralFiles' | 'structuredNodeMapRaw'
   | 'contentModel' | 'nodemapFiles' | 'nodemapDirs' | 'unavailableNodemapPaths'
+  | 'withheldPaths' | 'unreadableListedPaths'
 >;
 
 /** Whether a repo path is a `.github` structural artifact or a CODEOWNERS file. */
@@ -97,9 +104,16 @@ const MAX_STRUCTURAL_FILE_SIZE = 256 * 1024;
  * Mirrors `readStructuredNodeMap()` in `scripts/generate-manifest.js`, which
  * accepts both extensions for local manifest generation — remote mode must
  * not silently drop a repo's structured node map just because it uses `.yml`.
+ * `tree`, when complete, rules out names without a request.
  */
-async function fetchStructuredNodeMap(source: SourceConfig, env?: EngineEnv, cache?: CacheStore): Promise<string | null> {
+async function fetchStructuredNodeMap(
+  source: SourceConfig,
+  tree: GHTreeItem[] | null,
+  env?: EngineEnv,
+  cache?: CacheStore,
+): Promise<string | null> {
   for (const name of ['structured-node-map.yaml', 'structured-node-map.yml']) {
+    if (tree && !tree.some(item => item.path === name)) continue;
     try {
       return await fetchFile(source, name, env, cache);
     } catch {
@@ -235,7 +249,9 @@ export class GitHubApiSource implements RepoSource {
       // leave optional fields unset rather than emit noisy `{}`.
       ...(Object.keys(nodemapFiles).length > 0 ? { nodemapFiles } : {}),
       ...(Object.keys(nodemapDirs).length > 0 ? { nodemapDirs } : {}),
-      ...(unavailableNodemapPaths.length > 0 ? { unavailableNodemapPaths } : {}),
+      ...(unavailableNodemapPaths.length > 0 || data.unreadableListedPaths?.length
+        ? { unavailableNodemapPaths: [...new Set([...unavailableNodemapPaths, ...data.unreadableListedPaths ?? []])] }
+        : {}),
       listFiles: mappings?.length
         ? async pattern => {
           const matches = globToRegex(pattern);
@@ -272,6 +288,8 @@ export class GitHubApiSource implements RepoSource {
       contentModel: data.contentModel ?? null,
       readme: data.readme,
       themeFileRaw: data.themeFileRaw,
+      ...(data.config.theme?.themesFile ? { themeFilePath: data.config.theme.themesFile } : {}),
+      ...(data.withheldPaths?.length ? { withheldPaths: data.withheldPaths } : {}),
     };
   }
 
@@ -401,22 +419,32 @@ export class GitHubApiSource implements RepoSource {
     const preset = this.preset;
     const env = this.env;
     const cache = this.cache;
-    const config = await loadConfig(source, env, cache);
+    const configPromise = loadConfig(source, env, cache);
 
-    const themeFilePromise = config.theme?.themesFile
+    const themeFilePromise = configPromise.then(config => config.theme?.themesFile
       ? fetchFile(source, config.theme.themesFile, env, cache).catch(() => null)
-      : Promise.resolve<string | null>(null);
+      : null);
 
     const nodemapRawPromise = fetchNodemapRaw(source, env, cache);
+    const readmePromise = fetchFile(source, 'README.md', env, cache).catch(() => null);
+
+    // The tree does not depend on the config, so request it right away.
+    const treePromise = preset === 'summary'
+      ? Promise.resolve(null)
+      : fetchRecursiveTree(source, env, cache).catch(() => null);
+
+    const listsPromise = preset === 'summary'
+      ? fetchIssues(source, env, cache)
+        .catch(() => [] as GHIssue[])
+        .then(issues => ({ issues, pullRequests: [] as GHIssue[] }))
+      : fetchIssuesAndPullRequests(source, env, cache);
 
     const [
-      issues, pullRequests, readme, releases, themeFileRaw, branches, repoMetadata, nodemapRaw, commits, repoFiles,
+      config, { issues, pullRequests }, readme, releases, themeFileRaw, branches, repoMetadata, nodemapRaw, commits, repoFiles,
     ] = await Promise.all([
-      fetchIssues(source, env, cache).catch(() => [] as GHIssue[]),
-      preset === 'summary'
-        ? Promise.resolve<GHIssue[]>([])
-        : fetchPullRequests(source, env, cache).catch(() => [] as GHIssue[]),
-      fetchFile(source, 'README.md', env, cache).catch(() => null),
+      configPromise,
+      listsPromise,
+      readmePromise,
       fetchReleases(source, 30, env, cache).catch(() => [] as GHRelease[]),
       themeFilePromise,
       fetchBranches(source, env, cache).catch(() => [] as GHBranchInfo[]),
@@ -425,7 +453,7 @@ export class GitHubApiSource implements RepoSource {
       preset === 'full'
         ? fetchCommits(source, 50, env, cache).catch(() => [] as GHCommit[])
         : Promise.resolve<GHCommit[]>([]),
-      this.fetchRepoFiles(config, nodemapRawPromise),
+      configPromise.then(config => this.fetchRepoFiles(config, treePromise, nodemapRawPromise, readmePromise)),
     ]);
 
     return {
@@ -438,7 +466,12 @@ export class GitHubApiSource implements RepoSource {
    * The tree and everything located through it. Runs alongside the list
    * endpoints; its own file groups stay sequential to bound request concurrency.
    */
-  private async fetchRepoFiles(config: KBConfig, nodemapRawPromise: Promise<string | null>): Promise<RepoFiles> {
+  private async fetchRepoFiles(
+    config: KBConfig,
+    treePromise: Promise<{ items: GHTreeItem[]; complete: boolean } | null>,
+    nodemapRawPromise: Promise<string | null>,
+    readmePromise: Promise<string | null>,
+  ): Promise<RepoFiles> {
     const source = this.source;
     const preset = this.preset;
     const env = this.env;
@@ -452,9 +485,12 @@ export class GitHubApiSource implements RepoSource {
     let nodemapFiles: Record<string, string> = {};
     let nodemapDirs: Record<string, GHTreeItem[]> = {};
     let unavailableNodemapPaths: string[] = [];
+    let withheldPaths: string[] = [];
+    let unreadableListedPaths: string[] = [];
 
     if (preset === 'standard' || preset === 'full') {
-      const fullTree = await fetchTree(source, undefined, env, cache).catch(() => null);
+      const recursive = await treePromise;
+      const fullTree = recursive?.items ?? null;
       tree = fullTree ?? [];
       // Every subtree is a slice of the same recursive response; only ask
       // GitHub again if that request failed.
@@ -495,18 +531,34 @@ export class GitHubApiSource implements RepoSource {
             structuralFiles[path] = content;
           }
         }
-        structuredNodeMapRaw = await fetchStructuredNodeMap(source, env, cache);
+        structuredNodeMapRaw = await fetchStructuredNodeMap(source, recursive?.complete ? tree : null, env, cache);
       } catch {
         // `.github` may not exist — safe no-op.
       }
 
       const nodemapRaw = await nodemapRawPromise;
+      const readme = await readmePromise;
+      const sizes = new Map(tree.map(item => [normalizeRepoPath(item.path), item.size ?? 0]));
+      const readCached = createCachedReader(
+        path => fetchFile(source, path, env, cache).catch(() => null),
+        authoredContent,
+        structuralFiles,
+        Object.fromEntries(
+          Object.entries(contentModel?.files ?? {}).map(([path, raw]) => [`${contentModel!.root}/${path}`, raw]),
+        ),
+        readme === null ? {} : { 'README.md': readme },
+      );
+      const readForAccess = async (path: string): Promise<string | null> => {
+        const content = await readCached(path);
+        // The contents API returns no content for large files, which hides their label.
+        return content === '' && (sizes.get(normalizeRepoPath(path)) ?? 0) > 0 ? null : content;
+      };
       if (nodemapRaw !== null) {
         try {
           const collected = await collectNodemapData(
             nodemapRaw,
             tree,
-            path => fetchFile(source, path, env, cache).catch(() => null),
+            readForAccess,
             dir => this.listNodemapDirFromTree(tree, dir),
           );
           nodemapFiles = collected.nodemapFiles;
@@ -516,6 +568,11 @@ export class GitHubApiSource implements RepoSource {
           // Malformed nodemap.yaml — safe no-op.
         }
       }
+
+      const inspected = await inspectListedMarkdown(tree, readForAccess);
+      withheldPaths = inspected.withheldPaths;
+      unreadableListedPaths = inspected.unavailablePaths;
+      warnUnreadableMarkdown([...new Set([...unavailableNodemapPaths, ...unreadableListedPaths])]);
     }
 
     return {
@@ -527,6 +584,8 @@ export class GitHubApiSource implements RepoSource {
       nodemapFiles,
       nodemapDirs,
       unavailableNodemapPaths,
+      withheldPaths,
+      unreadableListedPaths,
     };
   }
 

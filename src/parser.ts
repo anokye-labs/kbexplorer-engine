@@ -24,6 +24,8 @@ import type { GHIssue, GHTreeItem } from './github-types';
 import type { EngineEnv } from './env';
 import { DEFAULT_CONFIG } from './default-config';
 import { fetchFile, fetchTree, fetchFiles, fetchIssues, type CacheStore } from './github-client';
+import { inspectListedMarkdown, warnUnreadableMarkdown } from './sources/inspect-markdown';
+import { isWithheldPath } from './withheld';
 
 const DATE_FORMAT = { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' } satisfies Intl.DateTimeFormatOptions;
 
@@ -752,13 +754,20 @@ export async function loadRepoContent(source: SourceConfig, env?: EngineEnv, cac
     knownPrNumbers,
     repoNodeId: 'repo-meta',
   }));
-  const dirNodes = treeToNodes(tree, source.repo);
+  const sizes = new Map(tree.map(item => [item.path, item.size ?? 0]));
+  const inspected = await inspectListedMarkdown(tree, async path => {
+    const raw = path === 'README.md' ? readme : await fetchFile(source, path, env, cache).catch(() => null);
+    return raw === '' && (sizes.get(path) ?? 0) > 0 ? null : raw;
+  });
+  warnUnreadableMarkdown(inspected.unavailablePaths);
+  const withheld = new Set([...inspected.withheldPaths, ...inspected.unavailablePaths]);
+  const dirNodes = treeToNodes(tree.filter(item => !isWithheldPath(item.path, withheld)), source.repo);
 
   nodes.push(...issueNodes);
   nodes.push(...dirNodes);
 
   // README as a single node with content-based connections
-  if (readme) {
+  if (readme && !isDocumentWithheld('README.md', readme)) {
     const readmeConns: Connection[] = [];
     const lower = readme.toLowerCase();
     const issueRefs = extractIssueRefs(readme);

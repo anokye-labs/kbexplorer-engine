@@ -34,13 +34,23 @@ import { collectWithheldPaths, isWithheldPath, omitWithheldContentModel } from '
 export function registerProviders(
   registry: ProviderRegistry,
   data: RepoData,
-  options: {
-    fileTree?: FileTreeOptions;
-    toLogicalPath?: (path: string) => string;
-    toPhysicalPath?: (path: string) => string;
-  } = {},
+  options: RegisterProvidersOptions = {},
 ): void {
-  const withheld = collectWithheldPaths(data);
+  registerProvidersWithWithheldPaths(registry, data, options, collectWithheldPaths(data));
+}
+
+type RegisterProvidersOptions = {
+  fileTree?: FileTreeOptions;
+  toLogicalPath?: (path: string) => string;
+  toPhysicalPath?: (path: string) => string;
+};
+
+function registerProvidersWithWithheldPaths(
+  registry: ProviderRegistry,
+  data: RepoData,
+  options: RegisterProvidersOptions,
+  withheld: ReadonlySet<string>,
+): void {
   const authoredContent = Object.fromEntries(
     Object.entries(data.authoredContent).filter(([path]) => !isWithheldPath(path, withheld)),
   );
@@ -260,13 +270,14 @@ async function loadFromSource(
 
   const mapping = planPathMapping(options?.pathMappings, data.pathMappingTree ?? data.tree);
   const transforms = mapping ? [...DEFAULT_TRANSFORMS, mapping.transform] : DEFAULT_TRANSFORMS;
+  const withheldPaths = collectWithheldPaths(data);
   const transformContext = {
-    readme: isWithheldPath('README.md', collectWithheldPaths(data)) ? null : data.readme,
+    readme: isWithheldPath('README.md', withheldPaths) ? null : data.readme,
     ...(mapping ? { toPhysicalPath: mapping.toPhysical } : {}),
   };
 
   const registry = new ProviderRegistry();
-  registerProviders(
+  registerProvidersWithWithheldPaths(
     registry,
     mapping
       ? {
@@ -281,6 +292,7 @@ async function loadFromSource(
       ...(mapping ? { toLogicalPath: mapping.toLogical } : {}),
       ...(mapping ? { toPhysicalPath: mapping.toPhysical } : {}),
     },
+    withheldPaths,
   );
 
   // External providers declared in config (local-ES-module first; F5).
@@ -311,6 +323,7 @@ async function loadFromSource(
       (providerId, previousContentHash) =>
         buildProviderResultCacheKey(
           source, config, data, providerId, previousContentHash, options?.fileTree, options?.pathMappings,
+          withheldPaths,
         ),
       transforms,
     );

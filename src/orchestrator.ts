@@ -6,7 +6,7 @@ import type { KBNode, KBGraph, KBConfig } from '@anokye-labs/kbexplorer-core';
 import type { ProviderRegistry } from './providers';
 import { extractClusters } from './parser';
 import { buildGraph } from './graph';
-import { filterAccessWithheld } from './access';
+import { filterAccessWithheld, isAccessWithheld } from './access';
 import {
   applyTransforms,
   DEFAULT_TRANSFORMS,
@@ -27,7 +27,7 @@ export async function collectProviderNodes(
   const allNodes: KBNode[] = [];
 
   for (const provider of providers) {
-    const result = await provider.resolve(config, allNodes);
+    const result = await provider.resolve(config, filterAccessWithheld(allNodes));
     allNodes.push(...result.nodes);
   }
 
@@ -62,8 +62,10 @@ export async function orchestrateWithTransforms(
   transforms: readonly GraphTransform[] = DEFAULT_TRANSFORMS,
 ): Promise<KBGraph> {
   const allNodes = await collectProviderNodes(registry, config);
-  const transformed = applyTransforms(allNodes, ctx, transforms);
+  const withheldNodes = allNodes.filter(isAccessWithheld);
+  // Filter first: a transform may copy a node's text into nodes without its label.
+  const transformed = applyTransforms(filterAccessWithheld(allNodes), ctx, transforms);
   const visibleNodes = filterAccessWithheld(transformed);
   const clusters = extractClusters(visibleNodes, config);
-  return buildGraph(transformed, clusters, config.identity);
+  return buildGraph([...transformed, ...withheldNodes], clusters, config.identity);
 }
