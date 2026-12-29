@@ -52,6 +52,7 @@ export function registerProviders(
       data.nodemapDirs,
       data.listFiles,
       options.toLogicalPath,
+      options.toLogicalPath ? new Set(data.tree.filter(item => item.type === 'blob').map(item => item.path)) : undefined,
     ));
   }
 

@@ -131,8 +131,9 @@ passing `[]`, changes nothing.
   to the same node.
 - `source.path`, `source.ref` and `sourceFile.path` stay physical, so reading
   and editing use real files. Authored text is not rewritten.
-- Authored references in Markdown and path mentions are resolved against
-  logical paths, while source locations remain physical. Structural files
+- Parent-relative Markdown links and path mentions first resolve from the
+  logical document path; if that does not identify a file, an existing target
+  relative to the physical document path is used. Structural files
   relocated under `.github/` are discovered using their logical paths.
 - `toLogicalPath(path, pathMappings)` returns the logical path; prefix it with
   `file-` when looking up a file node id.

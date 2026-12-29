@@ -49,6 +49,9 @@ export function buildProviderResultCacheKey(
     previousContentHash,
     config,
     data: stableProviderData(data, providerId),
+    ...(providerId === 'authored' && pathMappings?.length
+      ? { authoredFilePaths: data.tree.filter(item => item.type === 'blob').map(item => item.path) }
+      : {}),
     ...(providerId === 'files' || providerId === GRAPH_STORE_PROVIDER_ID
       ? { fileTree: { maxDirectoryDepth: fileTree?.maxDirectoryDepth ?? 2 } }
       : {}),

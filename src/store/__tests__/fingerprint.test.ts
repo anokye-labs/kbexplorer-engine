@@ -87,6 +87,19 @@ describe('graph store fingerprints', () => {
     expect(second).toEqual(first);
   });
 
+  it('includes file inventory in authored fingerprints only for mapped loads', async () => {
+    const changedTree = {
+      ...data,
+      tree: [...data.tree, { path: 'scripts/build.ts', mode: '100644', type: 'blob' as const, sha: 'b', url: '' }],
+    };
+    const key = (repoData: RepoData, mappings?: Array<{ from: string; to: string }>) =>
+      buildProviderResultCacheKey(source, config, repoData, 'authored', undefined, undefined, mappings);
+    const mappings = [{ from: 'packages/app/src', to: 'src' }];
+
+    expect(await key(changedTree)).toEqual(await key(data));
+    expect((await key(changedTree, mappings)).contentHash).not.toEqual((await key(data, mappings)).contentHash);
+  });
+
   it('scopes source changes to the provider data slice', async () => {
     const changedTree = {
       ...data,

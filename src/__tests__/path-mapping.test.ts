@@ -204,6 +204,41 @@ describe('pathMappings', () => {
     }));
   });
 
+  it('resolves physical-relative references while preserving logical-relative precedence', async () => {
+    const raw = [
+      '[build](../../../scripts/build.ts) and `../../../scripts/build.ts`.',
+      '[main](../src/main.tsx) and `../src/main.tsx`.',
+      '[tool](../scripts/tool.ts) and `../scripts/tool.ts`.',
+      '[ambiguous](../public/shared.ts) and `../public/shared.ts`.',
+      '[escape](../../../../../scripts/missing.ts).',
+    ].join('\n');
+    const data = {
+      ...fixture(app),
+      tree: [
+        ...fixture(app).tree,
+        blob('packages/app/scripts/tool.ts'),
+        blob('packages/app/public/shared.ts'),
+        blob('public/shared.ts'),
+      ],
+      authoredContent: { 'packages/app/src/notes.md': raw },
+    };
+    const graph = await load(data, [{ from: 'packages/app/src', to: 'src' }]);
+    const node = graph.nodes.find(candidate => candidate.id === 'notes');
+
+    expect(node?.rawContent).toBe(raw);
+    for (const target of ['scripts/build.ts', 'src/main.tsx', 'packages/app/scripts/tool.ts', 'public/shared.ts']) {
+      expect(node?.connections).toEqual(expect.arrayContaining([
+        expect.objectContaining({ to: target, source: 'inline' }),
+        expect.objectContaining({ to: `file-${target}`, source: 'inferred' }),
+      ]));
+      expect(graph.edges).toContainEqual(expect.objectContaining({
+        from: 'notes', to: `file-${target}`, type: 'references',
+      }));
+    }
+    expect(node?.connections.some(connection => connection.to.includes('packages/app/public/shared.ts'))).toBe(false);
+    expect(node?.connections.some(connection => connection.to.includes('missing.ts'))).toBe(false);
+  });
+
   it('accepts authored references written with either spelling', async () => {
     const legacy = await load(fixture(app, ''), mappings);
     const updated = await load(fixture(app, app), mappings);

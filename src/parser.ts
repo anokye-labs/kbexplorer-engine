@@ -171,11 +171,20 @@ export function parseMarkdownFile(
   path: string,
   raw: string,
   toLogicalPath?: (path: string) => string,
+  logicalFiles?: ReadonlySet<string>,
 ): KBNode {
   const { data, content } = parseFrontmatter(raw);
   const fm = data as Partial<AuthoredFrontmatter>;
 
   const logicalPath = toLogicalPath?.(path) ?? path;
+  const resolveTarget = (target: string): string | undefined => {
+    const logical = resolveParentRelativePath(logicalPath, target);
+    const mapped = logical === undefined ? undefined : (toLogicalPath?.(logical) ?? logical);
+    if (!target.startsWith('../') || !logicalFiles || (mapped && logicalFiles.has(mapped))) return mapped;
+    const physical = resolveParentRelativePath(path, target);
+    const physicalTarget = physical === undefined ? undefined : (toLogicalPath?.(physical) ?? physical);
+    return physicalTarget && logicalFiles.has(physicalTarget) ? physicalTarget : mapped;
+  };
   const id = fm.id ?? logicalPath.replace(/\.md$/, '').replace(/.*\//, '');
   const html = renderSafeMarkdown(content);
 
@@ -187,9 +196,8 @@ export function parseMarkdownFile(
   for (const m of content.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
     const rawTarget = m[2]!.trim();
     if (/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(rawTarget) || rawTarget.startsWith('#') || rawTarget.startsWith('/')) continue;
-    const target = resolveParentRelativePath(logicalPath, rawTarget);
-    if (!target) continue;
-    const logicalTarget = toLogicalPath?.(target) ?? target;
+    const logicalTarget = resolveTarget(rawTarget);
+    if (!logicalTarget) continue;
     if (logicalTarget.match(/\.(png|jpg|jpeg|gif|svg|webp)$/i)) continue;
     if (connectedTo.has(logicalTarget)) continue;
     connections.push({ to: logicalTarget, type: 'references', description: m[1]!, source: 'inline' });
@@ -206,9 +214,8 @@ export function parseMarkdownFile(
     const candidate = m[0].startsWith('./') ? m[0].slice(2) : m[0].replace(/^\//, '');
     let end = candidate.length;
     while (candidate[end - 1] === '.') end--;
-    const resolvedPath = resolveParentRelativePath(logicalPath, candidate.slice(0, end));
-    if (!resolvedPath) continue;
-    const filePath = toLogicalPath?.(resolvedPath) ?? resolvedPath;
+    const filePath = resolveTarget(candidate.slice(0, end));
+    if (!filePath) continue;
     const parts = filePath.split('/');
     if (!parts.slice(0, -1).some(part => ['src', 'scripts', 'content', 'public'].includes(part))) continue;
     if (!/\.[\p{L}\p{N}_]+$/u.test(parts[parts.length - 1]!)) continue;
