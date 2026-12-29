@@ -75,3 +75,8 @@ shortestPath(graph, 'home', 'loader');           // string[] | null
 Runnable examples of the scriptable API against an in-repo fixture live in
 [`docs/recipes.md`](./docs/recipes.md). CI builds the package and runs all eight
 scripts on every pull request.
+
+## Architecture
+
+The [system internals guide](./docs/system-internals.md) describes the source,
+provider, graph, manifest, and store pipelines and their consumer boundaries.
