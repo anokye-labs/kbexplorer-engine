@@ -247,7 +247,7 @@ describe('FileSystemSource', () => {
       await writeFile(join(mappedRoot, 'archive', 'docs', 'reference.ts'), 'export const reference = true;\n');
       await writeFile(
         join(mappedRoot, 'nodemap.yaml'),
-        'nodes:\n  - id: mapped-guide\n    file: content/guide.ts\n  - id: mapped-docs\n    directory: content/docs\n',
+        'nodes:\n  - id: mapped-guide\n    file: content/guide.ts\n  - id: mapped-docs\n    directory: content/docs/\n',
       );
 
       const source = new FileSystemSource(mappedRoot, { repo: 'acme/demo', includeFileTree: false });
@@ -266,7 +266,7 @@ describe('FileSystemSource', () => {
       const mappedGuide = graph.nodes.find(node => node.id === 'mapped-guide');
       const mappedDocs = graph.nodes.find(node => node.id === 'mapped-docs');
       expect(mappedGuide?.source).toEqual({ type: 'file', path: 'archive/guide.ts' });
-      expect(mappedDocs?.source).toEqual({ type: 'file', path: 'archive/docs' });
+      expect(mappedDocs?.source).toEqual({ type: 'file', path: 'archive/docs/' });
       expect(mappedDocs?.rawContent).toContain('reference.ts');
       expect(graph.nodes.some(node => node.id.startsWith('file-') || node.id.startsWith('dir-'))).toBe(false);
     } finally {

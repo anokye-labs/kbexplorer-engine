@@ -185,7 +185,10 @@ export function planPathMapping(
   const physicalPath = (logical: string): string => {
     const file = physicalFiles.get(logical);
     if (file !== undefined) return file;
-    return physicalDirByLogical.get(logical) ?? logical;
+    const normalized = logical.replace(/\/+$/, '');
+    const physicalDirectory = physicalDirByLogical.get(normalized);
+    if (physicalDirectory === undefined) return logical;
+    return `${physicalDirectory}${logical.slice(normalized.length)}`;
   };
 
   return {
