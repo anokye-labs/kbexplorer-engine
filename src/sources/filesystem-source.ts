@@ -234,6 +234,7 @@ export class FileSystemSource implements RepoSource {
     return {
       repo: this.repo,
       tree,
+      pathMappingTree: files,
       authoredContent,
       nodemapRaw,
       ...(nodemapFiles !== undefined ? { nodemapFiles } : {}),

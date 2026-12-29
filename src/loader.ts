@@ -45,16 +45,20 @@ export function registerProviders(
   }
 
   if (Object.keys(data.authoredContent).length > 0 || data.nodemapRaw) {
+    const inventory = data.pathMappingTree ?? data.tree;
+    const toLogicalPath = options.toLogicalPath;
     registry.register(new AuthoredProvider(
       data.authoredContent,
       data.nodemapRaw,
       data.nodemapFiles,
       data.nodemapDirs,
       data.listFiles,
-      options.toLogicalPath,
+      toLogicalPath,
       options.toPhysicalPath,
-      options.toLogicalPath
-        ? new Set(data.tree.filter(item => item.type === 'blob').map(item => item.path))
+      toLogicalPath
+        ? new Set(inventory
+          .filter(item => item.type === 'blob')
+          .map(item => toLogicalPath(item.path)))
         : undefined,
     ));
   }
@@ -228,7 +232,7 @@ async function loadFromSource(
     options?.pathMappings ? { pathMappings: options.pathMappings } : undefined,
   );
 
-  const mapping = planPathMapping(options?.pathMappings, data.tree);
+  const mapping = planPathMapping(options?.pathMappings, data.pathMappingTree ?? data.tree);
   const transforms = mapping ? [...DEFAULT_TRANSFORMS, mapping.transform] : DEFAULT_TRANSFORMS;
   const transformContext = {
     readme: data.readme,
@@ -238,7 +242,12 @@ async function loadFromSource(
   const registry = new ProviderRegistry();
   registerProviders(
     registry,
-    mapping ? { ...data, tree: mapping.tree } : data,
+    mapping
+      ? {
+          ...data,
+          tree: data.tree.map(item => ({ ...item, path: mapping.toLogical(item.path) })),
+        }
+      : data,
     {
       ...(options?.fileTree ? { fileTree: options.fileTree } : {}),
       ...(mapping ? { toLogicalPath: mapping.toLogical } : {}),

@@ -239,6 +239,41 @@ describe('FileSystemSource', () => {
     expect(ids.some(id => id.startsWith('dir-') || id.startsWith('file-'))).toBe(false);
   });
 
+  it('resolves mapped nodemap files and directories when the file tree is hidden', async () => {
+    const mappedRoot = await mkdtemp(join(tmpdir(), 'kbe-fs-hidden-mapped-'));
+    try {
+      await mkdir(join(mappedRoot, 'archive', 'docs'), { recursive: true });
+      await writeFile(join(mappedRoot, 'archive', 'guide.ts'), 'export const guide = true;\n');
+      await writeFile(join(mappedRoot, 'archive', 'docs', 'reference.ts'), 'export const reference = true;\n');
+      await writeFile(
+        join(mappedRoot, 'nodemap.yaml'),
+        'nodes:\n  - id: mapped-guide\n    file: content/guide.ts\n  - id: mapped-docs\n    directory: content/docs\n',
+      );
+
+      const source = new FileSystemSource(mappedRoot, { repo: 'acme/demo', includeFileTree: false });
+      const config = {
+        ...DEFAULT_CONFIG,
+        source: { owner: 'acme', repo: 'demo', path: 'content', branch: 'main' },
+      };
+      const graph = await loadKnowledgeBase(config, {
+        source,
+        pathMappings: [{ from: 'archive', to: 'content' }],
+      });
+
+      const sourceData = await source.getRepoData({ pathMappings: [{ from: 'archive', to: 'content' }] });
+      expect(sourceData.tree).toEqual([]);
+      expect(sourceData.pathMappingTree?.map(item => item.path)).toContain('archive/guide.ts');
+      const mappedGuide = graph.nodes.find(node => node.id === 'mapped-guide');
+      const mappedDocs = graph.nodes.find(node => node.id === 'mapped-docs');
+      expect(mappedGuide?.source).toEqual({ type: 'file', path: 'archive/guide.ts' });
+      expect(mappedDocs?.source).toEqual({ type: 'file', path: 'archive/docs' });
+      expect(mappedDocs?.rawContent).toContain('reference.ts');
+      expect(graph.nodes.some(node => node.id.startsWith('file-') || node.id.startsWith('dir-'))).toBe(false);
+    } finally {
+      await rm(mappedRoot, { recursive: true, force: true });
+    }
+  });
+
   it('root-scan mode (contentPath:"") treats top-level *.md as authored content', async () => {
     const rootScanDir = await mkdtemp(join(tmpdir(), 'kbe-fs-rootscan-'));
     try {

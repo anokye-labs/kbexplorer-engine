@@ -68,6 +68,8 @@ export interface RepoData {
   /** owner/name slug for file-node identity. */
   repo: string;
   tree: GHTreeItem[];
+  /** Physical inventory used for path mapping when `tree` is intentionally hidden. */
+  pathMappingTree?: GHTreeItem[];
   authoredContent: Record<string, string>;
   nodemapRaw: string | null;
   nodemapFiles?: Record<string, string>;
