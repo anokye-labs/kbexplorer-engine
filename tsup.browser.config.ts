@@ -9,7 +9,8 @@ export default defineConfig({
   format: ['esm', 'cjs'],
   platform: 'browser',
   removeNodeProtocol: false,
-  splitting: false,
+  // Keeps the lazy store/plugin imports (and sql.js) out of consumers' initial chunk.
+  splitting: true,
   dts: true,
   noExternal: ['@anokye-labs/kbexplorer-provider-rich-markdown', 'node:path', 'node:crypto'],
   esbuildPlugins: [{
