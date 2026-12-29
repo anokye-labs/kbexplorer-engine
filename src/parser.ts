@@ -144,6 +144,29 @@ function resolveParentRelativePath(source: string, target: string): string | und
   return parts.join('/');
 }
 
+function urlTokenEnd(content: string, start: number, afterPrefix: number): number {
+  // Markdown destinations can contain balanced parentheses before their closing delimiter.
+  const markdownDestination = content.slice(Math.max(0, start - 2), start) === '](';
+  let depth = 0;
+  let end = afterPrefix;
+  while (end < content.length && !/[\s<>"`]/u.test(content[end]!)) {
+    const char = content[end]!;
+    if (markdownDestination) {
+      if (char === '\\' && end + 1 < content.length) {
+        end += 2;
+        continue;
+      }
+      if (char === '(') depth++;
+      if (char === ')') {
+        if (depth === 0) break;
+        depth--;
+      }
+    }
+    end++;
+  }
+  return end;
+}
+
 export function parseMarkdownFile(path: string, raw: string): KBNode {
   const { data, content } = parseFrontmatter(raw);
   const fm = data as Partial<AuthoredFrontmatter>;
@@ -168,8 +191,12 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
   }
 
   // Extract file path references: src/path/file.ts, scripts/file.js, etc.
-  for (const m of content.matchAll(/(?<![\p{L}\p{N}\p{M}_@.+/-])(?:(?:https?:|[a-z][a-z\d+.-]*:\/\/)[^\s<>`"']+|\/?[\p{L}\p{N}\p{M}_@.+-]+(?:\/[\p{L}\p{N}\p{M}_@.+-]+)+)/giu)) {
-    if (/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(m[0])) continue;
+  const tokens = /(?<![\p{L}\p{N}\p{M}_@.+/-])(?:https?:|[a-z][a-z\d+.-]*:\/\/|\/?[\p{L}\p{N}\p{M}_@.+-]+(?:\/[\p{L}\p{N}\p{M}_@.+-]+)+)/giu;
+  for (let m = tokens.exec(content); m; m = tokens.exec(content)) {
+    if (/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(m[0])) {
+      tokens.lastIndex = urlTokenEnd(content, m.index, tokens.lastIndex);
+      continue;
+    }
     const candidate = m[0].startsWith('./') ? m[0].slice(2) : m[0].replace(/^\//, '');
     let end = candidate.length;
     while (candidate[end - 1] === '.') end--;

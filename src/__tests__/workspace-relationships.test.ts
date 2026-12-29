@@ -154,6 +154,21 @@ describe('workspace-nested graph relationships', () => {
       .toEqual(['file-src/Local.tsx']);
   });
 
+  it('treats URL punctuation as part of the URL without swallowing adjacent Markdown links', () => {
+    const node = parseMarkdownFile('content/page.md', [
+      "[Remote](https://example.test/guide/O'Reilly/src/App.tsx)[Local](src/Adjacent.tsx)",
+      "https://example.test/a!$&'()*+,;=:@%5B%5D/src/App.tsx?next=src/App.tsx#section",
+      '[Remote](https://example.test/a(b)[c]/src/App.tsx) (src/Nearby.tsx)',
+      '[Remote](https://example.test/a\\(b\\)/src/App.tsx)',
+      "'https://example.test/O'Reilly/src/App.tsx' `src/Quoted.tsx`",
+    ].join('\n'));
+    const paths = ['src/App.tsx', 'Reilly/src/App.tsx', 'src/Adjacent.tsx', 'src/Nearby.tsx', 'src/Quoted.tsx'];
+    const tree = paths.map(path => ({ path, type: 'blob' as const, mode: '', sha: '', url: '' }));
+    const graph = buildGraph([node, ...treeToNodes(tree, 'template')], []);
+    expect(graph.edges.filter(e => e.from === node.id && e.type === 'references').map(e => e.to).sort())
+      .toEqual(['file-src/Adjacent.tsx', 'file-src/Nearby.tsx', 'file-src/Quoted.tsx']);
+  });
+
   it.each([
     ['content/page.md', '../src/App.tsx', 'src/App.tsx'],
     ['packages/template-atlas/content/page.md', '../src/App.tsx', 'packages/template-atlas/src/App.tsx'],
@@ -184,6 +199,7 @@ describe('workspace-nested graph relationships', () => {
     const node = parseMarkdownFile('content/page.md', [
       'src/'.repeat(20_000),
       `src/${'.'.repeat(20_000)}`,
+      `https://example.test/${'x'.repeat(20_000)}'/src/Remote.tsx`,
       'Uses packages/template-atlas/src/App.tsx.',
       'Uses packages/template-atlas/src/components without a file extension.',
     ].join('\n'));
