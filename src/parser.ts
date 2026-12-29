@@ -177,13 +177,16 @@ export function parseMarkdownFile(
   const fm = data as Partial<AuthoredFrontmatter>;
 
   const logicalPath = toLogicalPath?.(path) ?? path;
-  const resolveTarget = (target: string): string | undefined => {
+  const resolveTarget = (target: string, translate = true): string | undefined => {
     const logical = resolveParentRelativePath(logicalPath, target);
     const mapped = logical === undefined ? undefined : (toLogicalPath?.(logical) ?? logical);
-    if (!target.startsWith('../') || !logicalFiles || (mapped && logicalFiles.has(mapped))) return mapped;
+    if (!target.startsWith('../') || !logicalFiles || (mapped && logicalFiles.has(mapped))) {
+      return translate ? mapped : logical;
+    }
     const physical = resolveParentRelativePath(path, target);
     const physicalTarget = physical === undefined ? undefined : (toLogicalPath?.(physical) ?? physical);
-    return physicalTarget && logicalFiles.has(physicalTarget) ? physicalTarget : mapped;
+    if (physicalTarget && logicalFiles.has(physicalTarget)) return translate ? physicalTarget : physical;
+    return translate ? mapped : logical;
   };
   const id = fm.id ?? logicalPath.replace(/\.md$/, '').replace(/.*\//, '');
   const html = renderSafeMarkdown(content);
@@ -196,7 +199,7 @@ export function parseMarkdownFile(
   for (const m of content.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
     const rawTarget = m[2]!.trim();
     if (/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(rawTarget) || rawTarget.startsWith('#') || rawTarget.startsWith('/')) continue;
-    const logicalTarget = resolveTarget(rawTarget);
+    const logicalTarget = resolveTarget(rawTarget, false);
     if (!logicalTarget) continue;
     if (logicalTarget.match(/\.(png|jpg|jpeg|gif|svg|webp)$/i)) continue;
     if (connectedTo.has(logicalTarget)) continue;

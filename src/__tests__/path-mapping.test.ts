@@ -629,6 +629,39 @@ describe('pathMappings', () => {
     }));
   });
 
+  it('preserves explicit node IDs in inline links before translating verified files', async () => {
+    const data = {
+      ...fixture(app),
+      authoredContent: {
+        'content/notes.md': `---
+id: notes
+---
+[Overview](packages/app/src/overview)
+[Explicit file-shaped ID](packages/app/src/App.tsx)
+[Unknown](packages/app/src/missing)`,
+        'content/overview.md': '---\nid: packages/app/src/overview\n---\nOverview.',
+        'content/custom.md': '---\nid: packages/app/src/App.tsx\n---\nCustom.',
+        'content/other.md': '---\nid: other\n---\n[File](packages/app/src/helper.js)',
+      },
+      nodemapRaw: null,
+      readme: null,
+    };
+    const graph = await load(data, [{ from: 'packages/app/src', to: 'src' }]);
+    const inlineTargets = (id: string) => graph.nodes.find(node => node.id === id)?.connections
+      .filter(connection => connection.source === 'inline').map(connection => connection.to);
+
+    expect(inlineTargets('notes')).toEqual([
+      'packages/app/src/overview',
+      'packages/app/src/App.tsx',
+      'packages/app/src/missing',
+    ]);
+    expect(inlineTargets('other')).toEqual(['src/helper.js']);
+    expect(graph.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ from: 'notes', to: 'packages/app/src/overview', source: 'inline' }),
+      expect.objectContaining({ from: 'notes', to: 'packages/app/src/App.tsx', source: 'inline' }),
+    ]));
+  });
+
   it('resolves physical-relative references while preserving logical-relative precedence', async () => {
     const raw = [
       '[build](../../../scripts/build.ts) and `../../../scripts/build.ts`.',
@@ -851,7 +884,27 @@ Holder.`;
     );
 
     expect(plan?.toPhysical('packages/app')).toBe('');
+    expect(plan?.toPhysical('packages')).toBe('');
     expect(plan?.toPhysical('packages/app/src')).toBe('src');
+  });
+
+  it('uses the physical repository root for each synthesized logical ancestor', async () => {
+    const data = {
+      ...fixture(),
+      tree: [blob('src/index.ts')],
+      authoredContent: {},
+      nodemapRaw: null,
+      readme: null,
+    };
+    const graph = await loadKnowledgeBase(DEFAULT_CONFIG, {
+      source: sourceOf(data),
+      pathMappings: [{ from: 'src', to: 'packages/app/src' }],
+      fileTree: { maxDirectoryDepth: 3 },
+    });
+
+    for (const id of ['dir-packages', 'dir-packages/app']) {
+      expect(graph.nodes.find(node => node.id === id)?.source).toEqual({ type: 'file', path: '' });
+    }
   });
 
   it('maps matching authored identities even when no file tree is available', () => {

@@ -41,7 +41,7 @@ export function buildProviderResultCacheKey(
     ...(pathMappings?.length
       ? {
           pathMappings: [...pathMappings].sort((a, b) => a.from.localeCompare(b.from)),
-          pathMappingDerivation: 2,
+          pathMappingDerivation: 3,
         }
       : {}),
     apiVersion: GRAPH_STORE_API_VERSION,

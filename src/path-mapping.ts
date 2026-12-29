@@ -84,12 +84,23 @@ function canonicalConnections(
   toLogical: Translate,
   fileTreeIds: Set<string>,
   explicitNodeIds: Set<string>,
+  logicalFiles: ReadonlyMap<string, string>,
+  authored: boolean,
 ): Connection[] {
   const seen = new Map<string, boolean>();
   const result: Connection[] = [];
   for (const connection of connections) {
-    const { physical, logical, to, rewritten } =
+    let { physical, logical, to, rewritten } =
       translateTarget(connection.to, toLogical, fileTreeIds, explicitNodeIds);
+    if (authored && connection.source === 'inline' && !explicitNodeIds.has(connection.to)) {
+      const mapped = toLogical(connection.to);
+      if (mapped !== connection.to && logicalFiles.has(mapped)) {
+        physical = connection.to;
+        logical = mapped;
+        to = mapped;
+        rewritten = true;
+      }
+    }
     // Two spellings of one target collapse into one edge, as they did before the move.
     const key = `${to}\u0000${connection.type ?? 'references'}\u0000${connection.relation ?? ''}`;
     const earlier = seen.get(key);
@@ -165,8 +176,9 @@ export function planPathMapping(
       physicalDirectory = parentPath(physicalDirectory);
       logicalDirectory = parentPath(logicalDirectory);
     }
-    if (!physicalDirectory && logicalDirectory) {
+    while (!physicalDirectory && logicalDirectory) {
       addDirectoryAlias(logicalDirectory, '');
+      logicalDirectory = parentPath(logicalDirectory);
     }
   }
   for (const logical of physicalFiles.keys()) {
@@ -210,6 +222,8 @@ export function planPathMapping(
             toLogical,
             fileTreeIds,
             explicitNodeIds,
+            physicalFiles,
+            node.source.type === 'authored',
           );
           if (node.parent) {
             node.parent = translateTarget(node.parent, toLogical, fileTreeIds, explicitNodeIds).to;
