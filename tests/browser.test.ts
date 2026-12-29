@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { EngineEnv, ResolutionPreset } from '../src/browser';
 import { DEFAULT_CONFIG, loadKnowledgeBase } from '../src/index';
 import { resolveImportBaseUrl } from '../src/browser-plugin-import-base';
 
@@ -81,19 +82,27 @@ describe('browser entrypoint', () => {
       metafile: true,
     });
     expect(Object.keys(result.metafile.inputs).some(path => path.includes('filesystem-source'))).toBe(false);
+    expect(result.outputFiles[0]!.text).not.toContain('class FileSystemSource');
+    await build({
+      stdin: {
+        contents: `const engine = require('@anokye-labs/kbexplorer-engine/browser'); console.log(engine.loadKnowledgeBase);`,
+        resolveDir: process.cwd(),
+      },
+      bundle: true,
+      platform: 'browser',
+      write: false,
+    });
     const context = { fetch, URL, TextEncoder, TextDecoder, atob, console, setTimeout, clearTimeout };
     runInNewContext(result.outputFiles[0]!.text, context);
     const engine = (context as typeof context & {
-      engine: {
-        DEFAULT_CONFIG: typeof DEFAULT_CONFIG;
-        GitHubApiSource: new (source: typeof DEFAULT_CONFIG.source, preset: 'summary' | 'standard' | 'full', env: { VITE_GH_API_BASE: string }) => { getRepoData(): Promise<unknown> };
-        loadKnowledgeBase: typeof loadKnowledgeBase;
-      };
+      engine: typeof import('../src/browser');
     }).engine;
     const config = { ...engine.DEFAULT_CONFIG, source: { owner: 'owner', repo: 'repo', branch: 'main', path: 'content' } };
-    const graphFromDefault = await engine.loadKnowledgeBase(config, { env: { VITE_GH_API_BASE: apiBase } });
-    const source = new engine.GitHubApiSource(config.source, 'standard', { VITE_GH_API_BASE: apiBase });
-    const { graph } = await engine.loadKnowledgeBase(source as never, config);
+    const env: EngineEnv = { VITE_GH_API_BASE: apiBase };
+    const preset: ResolutionPreset = 'standard';
+    const graphFromDefault = await engine.loadKnowledgeBase(config, { env });
+    const source = new engine.GitHubApiSource(config.source, preset, env);
+    const { graph } = await engine.loadKnowledgeBase(source, config);
     expect(JSON.stringify(graph)).toContain('Twin page');
     expect(JSON.stringify(graph)).toContain('"kind":"mermaid"');
     expect(JSON.stringify(graph)).toBe(JSON.stringify(graphFromDefault));
