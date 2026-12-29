@@ -129,6 +129,44 @@ function parseFrontmatter(raw: string): { data: Record<string, unknown>; content
   }
 }
 
+function resolveParentRelativePath(source: string, target: string): string | undefined {
+  if (!target.startsWith('../')) return target;
+  const parts = source.split('/');
+  parts.pop();
+  for (const part of target.split('/')) {
+    if (part === '..') {
+      if (!parts.length) return undefined;
+      parts.pop();
+    } else if (part && part !== '.') {
+      parts.push(part);
+    }
+  }
+  return parts.join('/');
+}
+
+function urlTokenEnd(content: string, start: number, afterPrefix: number): number {
+  // Markdown destinations can contain balanced parentheses before their closing delimiter.
+  const markdownDestination = content.slice(Math.max(0, start - 2), start) === '](';
+  let depth = 0;
+  let end = afterPrefix;
+  while (end < content.length && !/[\s<>"`]/u.test(content[end]!)) {
+    const char = content[end]!;
+    if (markdownDestination) {
+      if (char === '\\' && end + 1 < content.length) {
+        end += 2;
+        continue;
+      }
+      if (char === '(') depth++;
+      if (char === ')') {
+        if (depth === 0) break;
+        depth--;
+      }
+    }
+    end++;
+  }
+  return end;
+}
+
 export function parseMarkdownFile(path: string, raw: string): KBNode {
   const { data, content } = parseFrontmatter(raw);
   const fm = data as Partial<AuthoredFrontmatter>;
@@ -142,8 +180,10 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
   // Extract inline markdown links: [text](target)
   const connectedTo = new Set(connections.map(c => c.to));
   for (const m of content.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
-    const target = m[2]!.trim();
-    if (target.startsWith('http') || target.startsWith('#') || target.startsWith('/')) continue;
+    const rawTarget = m[2]!.trim();
+    if (/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(rawTarget) || rawTarget.startsWith('#') || rawTarget.startsWith('/')) continue;
+    const target = resolveParentRelativePath(path, rawTarget);
+    if (!target) continue;
     if (target.match(/\.(png|jpg|jpeg|gif|svg|webp)$/i)) continue;
     if (connectedTo.has(target)) continue;
     connections.push({ to: target, type: 'references', description: m[1]!, source: 'inline' });
@@ -151,8 +191,20 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
   }
 
   // Extract file path references: src/path/file.ts, scripts/file.js, etc.
-  for (const m of content.matchAll(/(?:src|scripts|content|public)\/[\w./-]+\.\w+/g)) {
-    const filePath = m[0];
+  const tokens = /(?<![\p{L}\p{N}\p{M}_@.+/-])(?:https?:|[a-z][a-z\d+.-]*:\/\/|\/?[\p{L}\p{N}\p{M}_@.+-]+(?:\/[\p{L}\p{N}\p{M}_@.+-]+)+)/giu;
+  for (let m = tokens.exec(content); m; m = tokens.exec(content)) {
+    if (/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(m[0])) {
+      tokens.lastIndex = urlTokenEnd(content, m.index, tokens.lastIndex);
+      continue;
+    }
+    const candidate = m[0].startsWith('./') ? m[0].slice(2) : m[0].replace(/^\//, '');
+    let end = candidate.length;
+    while (candidate[end - 1] === '.') end--;
+    const filePath = resolveParentRelativePath(path, candidate.slice(0, end));
+    if (!filePath) continue;
+    const parts = filePath.split('/');
+    if (!parts.slice(0, -1).some(part => ['src', 'scripts', 'content', 'public'].includes(part))) continue;
+    if (!/\.[\p{L}\p{N}_]+$/u.test(parts[parts.length - 1]!)) continue;
     const fileNodeId = `file-${filePath}`;
     if (connectedTo.has(fileNodeId)) continue;
     connections.push({ to: fileNodeId, type: 'references', description: `References ${filePath}`, source: 'inferred' });
@@ -492,8 +544,19 @@ function slugify(title: string, idx: number): string {
 const KEY_EXTENSIONS = new Set(['.ts', '.tsx', '.md', '.json', '.yaml', '.yml', '.css']);
 const SKIP_FILES = new Set(['package-lock.json', '.gitignore', '.eslintrc.json']);
 
+export interface FileTreeOptions {
+  /** Repository-relative directory depth. Defaults to the legacy two-level grouping. */
+  maxDirectoryDepth?: number;
+}
+
 /** Build nodes from the file tree: repo root + directories + key files. */
-export function treeToNodes(tree: GHTreeItem[], repoName: string, excludePaths?: string[]): KBNode[] {
+export function treeToNodes(
+  tree: GHTreeItem[], repoName: string, excludePaths?: string[], options: FileTreeOptions = {},
+): KBNode[] {
+  const maxDepth = options.maxDirectoryDepth ?? 2;
+  if (!Number.isSafeInteger(maxDepth) || maxDepth < 1) {
+    throw new RangeError('maxDirectoryDepth must be a positive safe integer');
+  }
   const nodes: KBNode[] = [];
   const dirs = new Map<string, GHTreeItem[]>();
   const excludeSet = new Set(excludePaths ?? []);
@@ -505,8 +568,15 @@ export function treeToNodes(tree: GHTreeItem[], repoName: string, excludePaths?:
     if (excludeSet.has(parts[0]!)) continue; // skip authored content dirs
     if (item.type === 'tree') continue;
 
-    const dirPath = parts.length > 1 ? parts.slice(0, Math.min(2, parts.length - 1)).join('/') : '';
+    const dirPath = parts.slice(0, Math.min(maxDepth, parts.length - 1)).join('/');
     if (dirPath) {
+      // Deeper grouping also emits real ancestors so containment has no dangling parents.
+      if (maxDepth > 2) {
+        for (let depth = 1; depth < dirPath.split('/').length; depth++) {
+          const ancestor = parts.slice(0, depth).join('/');
+          if (!dirs.has(ancestor)) dirs.set(ancestor, []);
+        }
+      }
       if (!dirs.has(dirPath)) dirs.set(dirPath, []);
       dirs.get(dirPath)!.push(item);
     }
@@ -535,7 +605,7 @@ export function treeToNodes(tree: GHTreeItem[], repoName: string, excludePaths?:
   // Directory nodes — top-level are children of repo-root
   for (const [dirPath, files] of dirs) {
     const depth = dirPath.split('/').length;
-    const parentId = depth === 1 ? 'repo-root' : `dir-${dirPath.split('/')[0]}`;
+    const parentId = depth === 1 ? 'repo-root' : `dir-${dirPath.slice(0, dirPath.lastIndexOf('/'))}`;
     const fileList = files.slice(0, 15).map(f => `- \`${f.path}\``).join('\n');
     const content = `## ${dirPath}/\n\n${files.length} files\n\n${fileList}`;
     const html = renderSafeMarkdown(content);
@@ -567,12 +637,8 @@ export function treeToNodes(tree: GHTreeItem[], repoName: string, excludePaths?:
     if (!KEY_EXTENSIONS.has(ext)) continue;
     if (item.path === 'README.md') continue;
 
-    // Find parent dir (up to 2 levels)
-    const parentDir = parts.length > 2
-      ? `dir-${parts[0]}/${parts[1]}`
-      : parts.length > 1
-      ? `dir-${parts[0]}`
-      : 'repo-root';
+    const dirPath = parts.slice(0, Math.min(maxDepth, parts.length - 1)).join('/');
+    const parentDir = dirPath ? `dir-${dirPath}` : 'repo-root';
 
     nodes.push({
       id: `file-${item.path}`,

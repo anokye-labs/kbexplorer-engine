@@ -59,7 +59,7 @@ export {
   loadRepoContent,
   loadConfig,
 } from './parser';
-export type { IssueToNodeOptions } from './parser';
+export type { IssueToNodeOptions, FileTreeOptions } from './parser';
 
 // -- github-types.ts ----------------------------------------------------------
 export type { GHIssue, GHTreeItem, GHRelease, GHCommit } from './github-types';
