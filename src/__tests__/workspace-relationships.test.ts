@@ -138,6 +138,22 @@ describe('workspace-nested graph relationships', () => {
     expect(node.connections.filter(c => c.type === 'references')).toEqual([]);
   });
 
+  it('does not link URL suffixes after parentheses while retaining nearby local references', () => {
+    const node = parseMarkdownFile('content/page.md', [
+      '[Remote](https://github.com/owner/repo/blob/feature(ui)/src/App.tsx)',
+      'https://example.test/a(b(c))/src/App.tsx',
+      '[FTP](ftp://example.test/a(b)/src/App.tsx)',
+      'See (src/Local.tsx) and [local](src/Local.tsx).',
+    ].join('\n'));
+    const tree = ['src/App.tsx', 'src/Local.tsx'].map(path => ({
+      path, type: 'blob' as const, mode: '', sha: '', url: '',
+    }));
+    const graph = buildGraph([node, ...treeToNodes(tree, 'template')], []);
+    expect(node.connections.filter(c => c.to === 'file-src/App.tsx')).toEqual([]);
+    expect(graph.edges.filter(e => e.from === node.id && e.type === 'references').map(e => e.to))
+      .toEqual(['file-src/Local.tsx']);
+  });
+
   it.each([
     ['content/page.md', '../src/App.tsx', 'src/App.tsx'],
     ['packages/template-atlas/content/page.md', '../src/App.tsx', 'packages/template-atlas/src/App.tsx'],

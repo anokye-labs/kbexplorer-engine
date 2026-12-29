@@ -168,7 +168,7 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
   }
 
   // Extract file path references: src/path/file.ts, scripts/file.js, etc.
-  for (const m of content.matchAll(/(?<![\p{L}\p{N}\p{M}_@.+/-])(?:(?:https?:|[a-z][a-z\d+.-]*:\/\/)[^\s<>()`"']+|\/?[\p{L}\p{N}\p{M}_@.+-]+(?:\/[\p{L}\p{N}\p{M}_@.+-]+)+)/giu)) {
+  for (const m of content.matchAll(/(?<![\p{L}\p{N}\p{M}_@.+/-])(?:(?:https?:|[a-z][a-z\d+.-]*:\/\/)[^\s<>`"']+|\/?[\p{L}\p{N}\p{M}_@.+-]+(?:\/[\p{L}\p{N}\p{M}_@.+-]+)+)/giu)) {
     if (/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(m[0])) continue;
     const candidate = m[0].startsWith('./') ? m[0].slice(2) : m[0].replace(/^\//, '');
     let end = candidate.length;
