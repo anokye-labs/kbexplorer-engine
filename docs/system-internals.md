@@ -157,8 +157,12 @@ deduplicates edges, adds inferred related edges for orphans when possible, and
 computes up to 12 related nodes per node. Missing connection targets do not
 become edges. Cross-provider id collisions warn; nodes remain in the array
 while the id lookup used for edge resolution is last-wins. Cluster extraction
-precedes this filtering in the loader. This visibility filter is not a
-substitute for access control at the source, storage or application boundary.
+precedes this filtering in the loader. The rule is core's default policy:
+confidential, restricted, unknown, private and unrecognized labels are withheld,
+as they are in the search index. [`buildManifest`](../src/sources/build-manifest.ts)
+applies the same rule and leaves withheld documents out of the manifest, unless
+`includeWithheld` is set. This visibility filter is not a substitute for access
+control at the source, storage or application boundary.
 
 The [node-type registry](../src/node-types/registry.ts) stores type metadata
 including layer, cluster and viewer key. Layer resolution prefers registered

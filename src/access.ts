@@ -1,20 +1,16 @@
 /**
- * Minimal access render-gate (#445, spec item 4) over core's hoisted access
- * exclusion contract.
+ * Access render-gate (#445, spec item 4) over core's access exclusion contract.
  *
- * This template's minimal enforcement still withholds labeled-sensitive nodes
- * from the assembled graph and search index. We preserve one deliberate
- * template-only difference versus core's default-safe boundary: bespoke
- * classifications such as `bespoke-scheme` remain non-withheld, because the
- * template's current gate only withholds the known sensitive classifications
- * from the 0.3 label-only contract.
+ * The engine applies core's default-safe policy unchanged, so the graph and the
+ * search index withhold the same documents: `confidential`, `restricted`,
+ * `unknown`, `private` visibility, and any label core doesn't recognize. A
+ * custom label such as `top-secret` can't be ranked, so it is treated as
+ * restricted, and so is a typo such as `resticted` (#66).
  */
 import {
-  DEFAULT_ACCESS_EXCLUSION,
   coerceAccessLabel,
   isExcludedByDefault,
   normalizeAccessLabel,
-  resolveAccessExclusion,
   type KBAccessLabel,
   type KBNode,
 } from '@anokye-labs/kbexplorer-core';
@@ -27,22 +23,29 @@ export {
   isExcludedByDefault,
 } from '@anokye-labs/kbexplorer-core';
 
-const TEMPLATE_SENSITIVE_CLASSIFICATIONS = new Set(['restricted', 'confidential', 'unknown']);
-const TEMPLATE_SENSITIVE_VISIBILITIES = new Set(['private']);
-const TEMPLATE_KNOWN_CLASSIFICATIONS = new Set(['public', 'internal', 'confidential', 'restricted', 'unknown']);
-const TEMPLATE_CORE_EXCLUSION = resolveAccessExclusion(DEFAULT_ACCESS_EXCLUSION);
-
-function normalizeAccessValue(value: unknown): KBAccessLabel | undefined {
-  return normalizeAccessLabel(value) ?? coerceAccessLabel(value);
+/** Nothing was written: absent, blank, or a list or map with only blank values. */
+function isBlank(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === 'string') return value.trim() === '';
+  return typeof value === 'object' && Object.values(value).every(isBlank);
 }
 
-function isTemplateCoreExcluded(label: KBAccessLabel | undefined): boolean {
-  if (!label) return false;
-  const classification = label.classification?.trim().toLowerCase();
-  if (classification && !TEMPLATE_KNOWN_CLASSIFICATIONS.has(classification)) {
-    return false;
-  }
-  return isExcludedByDefault(label, TEMPLATE_CORE_EXCLUSION);
+/**
+ * Read an authored `access` value, failing closed: `undefined` only when nothing
+ * was written, and `unknown` (withheld) when something was but can't be read.
+ *
+ * Core 0.6.0 returns `undefined` for both; the fallback keeps a wholly
+ * unreadable label from publishing its resource whichever core is installed
+ * (anokye-labs/kbexplorer-core#101).
+ */
+export function readAccessLabel(value: unknown): KBAccessLabel | undefined {
+  if (isBlank(value)) return undefined;
+  return coerceAccessLabel(value) ?? { classification: 'unknown' };
+}
+
+/** True when an access label withholds its resource from the graph and manifest. */
+export function isLabelWithheld(label: KBAccessLabel | undefined): boolean {
+  return isExcludedByDefault(label);
 }
 
 /**
@@ -50,22 +53,23 @@ function isTemplateCoreExcluded(label: KBAccessLabel | undefined): boolean {
  * render + search. Absent label → `false` (public, unchanged).
  */
 export function isAccessWithheld(node: Pick<KBNode, 'access'>): boolean {
-  const access = node.access;
-  if (!access) return false;
-  const label = normalizeAccessValue(access);
+  return isLabelWithheld(readAccessLabel(node.access));
+}
+
+const RECOGNIZED_CLASSIFICATIONS = new Set(['public', 'internal', 'confidential', 'restricted', 'unknown']);
+const RECOGNIZED_VISIBILITIES = new Set(['public', 'internal', 'private']);
+
+/**
+ * True when a label is withheld because it isn't recognized, rather than because
+ * its author chose a known restricted level. Worth a warning: it may be a typo.
+ */
+export function isLabelUnrecognized(value: unknown): boolean {
+  const label = readAccessLabel(value);
   if (!label) return false;
-
-  const classification = label.classification?.trim().toLowerCase();
-  if (classification && TEMPLATE_SENSITIVE_CLASSIFICATIONS.has(classification)) {
-    return true;
-  }
-
-  const visibility = label.visibility?.trim().toLowerCase();
-  if (visibility && TEMPLATE_SENSITIVE_VISIBILITIES.has(visibility)) {
-    return true;
-  }
-
-  return isTemplateCoreExcluded(label);
+  if (label.classification === 'unknown' && !coerceAccessLabel(value)) return true;
+  const known = (token: string | undefined, set: Set<string>) =>
+    token === undefined || set.has(token.trim().toLowerCase());
+  return !known(label.classification, RECOGNIZED_CLASSIFICATIONS) || !known(label.visibility, RECOGNIZED_VISIBILITIES);
 }
 
 /** Drop withheld nodes from a node list (identity when nothing is labeled). */
@@ -78,7 +82,10 @@ export function filterAccessWithheld(nodes: KBNode[]): KBNode[] {
  * Defensively parse an authored-frontmatter `access` value into a
  * {@link KBAccessLabel}. Frontmatter is untrusted: only well-typed
  * `classification` / `visibility` strings and string `labels` survive.
- * Returns `undefined` when nothing usable is present (node stays unlabeled).
+ * Returns `undefined` when nothing usable is present.
+ *
+ * This only sanitizes. It can't tell an absent label from an unreadable one, so
+ * don't gate on it; use {@link readAccessLabel}.
  */
 export function parseAccessLabel(value: unknown): KBAccessLabel | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {

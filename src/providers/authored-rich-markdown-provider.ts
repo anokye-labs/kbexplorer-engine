@@ -35,6 +35,8 @@ import type { GraphProvider, ProviderResult } from '../providers';
 import type { KBConfig, KBNode, KBEdge } from '@anokye-labs/kbexplorer-core';
 import { assignIdentity } from '../identity';
 import { isRichAuthoredMarkdown } from './rich-markdown/detect';
+import { readAccessLabel } from '../access';
+import { readDocumentAccessLabel } from '../parser';
 
 const PROVIDER_ID = 'authored-rich-markdown';
 
@@ -140,6 +142,10 @@ export function adaptIngestedNode(ingested: IngestedNode): KBNode {
       '@id': node.identity ?? node.id,
     };
   }
+  // The package leaves the label in the frontmatter bag; the access gate only
+  // reads `node.access`.
+  const access = readAccessLabel(frontmatter.access);
+  if (access) node.access = access;
   if (ingested.sourceFile != null) node.sourceFile = ingested.sourceFile;
 
   return node;
@@ -180,6 +186,9 @@ export class AuthoredRichMarkdownProvider implements GraphProvider {
         // reference nodes that appear later in the fragment), then remap.
         const idRemap = new Map<string, string>();
         const adapted: KBNode[] = [];
+        // Prefer the label the plain path would read, so `display` never changes
+        // whether something is withheld.
+        const access = readDocumentAccessLabel(path, raw);
         for (const ingested of fragment.nodes) {
           const node = adaptIngestedNode(ingested);
           if (node.source.type === 'authored') {
@@ -188,6 +197,7 @@ export class AuthoredRichMarkdownProvider implements GraphProvider {
             node.source = { ...node.source, path };
           }
           if (node.sourceFile) node.sourceFile = { ...node.sourceFile, path };
+          if (access) node.access = access;
           idRemap.set(ingested.id, node.id);
           adapted.push(node);
         }

@@ -8,6 +8,7 @@
 import { renderSafeMarkdown } from './safe-markdown';
 import yaml from 'yaml';
 import type {
+  KBAccessLabel,
   KBNode,
   KBConfig,
   Cluster,
@@ -18,7 +19,7 @@ import type {
   SourceConfig,
 } from '@anokye-labs/kbexplorer-core';
 import { assignIdentity } from './identity';
-import { parseAccessLabel, coerceAccessLabel } from './access';
+import { isLabelUnrecognized, isLabelWithheld, readAccessLabel } from './access';
 import type { GHIssue, GHTreeItem } from './github-types';
 import type { EngineEnv } from './env';
 import { DEFAULT_CONFIG } from './default-config';
@@ -49,7 +50,7 @@ interface AuthoredFrontmatter {
    * the synthesized identity is used, unchanged.
    */
   identity?: string;
-  /** Optional label-only access descriptor (#445) — see parseAccessLabel. */
+  /** Optional label-only access descriptor (#445) — see readAccessLabel. */
   access?: unknown;
 }
 
@@ -127,6 +128,30 @@ function parseFrontmatter(raw: string): { data: Record<string, unknown>; content
   } catch {
     return { data: {}, content: raw };
   }
+}
+
+/**
+ * Read the access label from a Markdown file's frontmatter.
+ *
+ * Every path that decides whether a file may be shown reads it here, so the
+ * graph, the rich-Markdown provider and the manifest agree. A byte-order mark or
+ * a missing final newline doesn't hide the label. Warns when the label isn't
+ * recognized, because the file is then withheld and it may be a typo.
+ */
+export function readDocumentAccessLabel(path: string, raw: string): KBAccessLabel | undefined {
+  const { data } = parseFrontmatter(`${raw.replace(/^\uFEFF/, '')}\n`);
+  if (isLabelUnrecognized(data.access)) {
+    console.warn(
+      `[kbexplorer] ${path}: access label ${JSON.stringify(data.access)} is not recognized, ` +
+      'so this file is withheld. Use public, internal, confidential or restricted.',
+    );
+  }
+  return readAccessLabel(data.access);
+}
+
+/** True when a file is Markdown and its access label withholds it. */
+export function isDocumentWithheld(path: string, raw: string): boolean {
+  return /\.(?:md|mdx|markdown)$/i.test(path) && isLabelWithheld(readDocumentAccessLabel(path, raw));
 }
 
 function resolveParentRelativePath(source: string, target: string): string | undefined {
@@ -253,13 +278,9 @@ export function parseMarkdownFile(
   if (pageTheme) node.pageTheme = pageTheme;
   // Label-only access descriptor (#445): carried on the node so the assembly
   // gate (buildGraph → filterAccessWithheld) can withhold labeled-sensitive
-  // docs from render + search. Absent/unusable frontmatter → unlabeled.
-  // Objects are sanitized by parseAccessLabel; a bare-string shorthand such as
-  // `access: internal-only` is coerced to `{ classification: 'internal-only' }`
-  // (matching core's coerceAccessLabel) so consumers that read
-  // `label.classification` — search's default-safe exclusion predicate — act on
-  // it instead of silently dropping a bare scalar as "unlabeled = public".
-  const access = parseAccessLabel(fm.access) ?? coerceAccessLabel(fm.access);
+  // docs from render + search. Absent → unlabeled; present but unreadable →
+  // `unknown`, which is withheld.
+  const access = readDocumentAccessLabel(path, raw);
   if (access) node.access = access;
   // An explicit frontmatter `identity` wins over the synthesized
   // `urn:content:<id>` scheme; otherwise fall back to the assigned identity.

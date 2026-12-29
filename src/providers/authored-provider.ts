@@ -4,7 +4,7 @@
  */
 import type { GraphProvider, ProviderResult } from '../providers';
 import type { KBConfig, KBNode } from '@anokye-labs/kbexplorer-core';
-import { parseMarkdownFile } from '../parser';
+import { isDocumentWithheld, parseMarkdownFile } from '../parser';
 import { loadNodeMap } from '../nodemap';
 import { assignIdentity } from '../identity';
 import { isRichAuthoredMarkdown } from './rich-markdown/detect';
@@ -62,8 +62,12 @@ export class AuthoredProvider implements GraphProvider {
 
     // 2. Process nodemap entries if present
     if (this.nodemapRaw) {
-      const readFile = async (path: string): Promise<string | null> =>
-        this.nodemapFiles?.[path] ?? null;
+      // Nodemap nodes carry no access label, so a withheld file must not be
+      // readable here or its text would bypass the access gate.
+      const readFile = async (path: string): Promise<string | null> => {
+        const raw = this.nodemapFiles?.[path];
+        return raw === undefined || isDocumentWithheld(path, raw) ? null : raw;
+      };
 
       const listDirectory = this.nodemapDirs
         ? async (dir: string) => this.nodemapDirs![dir] ?? []

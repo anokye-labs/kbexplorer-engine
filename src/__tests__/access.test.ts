@@ -6,8 +6,8 @@
  * withheld from the assembled graph (buildGraph) and from the client-side
  * search index. Absent label = public (unchanged behavior).
  */
-import { describe, it, expect } from 'vitest';
-import { isAccessWithheld, filterAccessWithheld, parseAccessLabel } from '../access';
+import { describe, it, expect, vi } from 'vitest';
+import { isAccessWithheld, filterAccessWithheld, parseAccessLabel, readAccessLabel } from '../access';
 import { buildGraph } from '../graph';
 import { parseMarkdownFile } from '../parser';
 import type { KBAccessLabel, KBNode } from '@anokye-labs/kbexplorer-core';
@@ -42,7 +42,14 @@ describe('isAccessWithheld', () => {
     expect(isAccessWithheld({ access: { classification } })).toBe(true);
   });
 
-  it.each([['public'], ['internal'], ['bespoke-scheme']])(
+  it.each([['private'], ['top-secret'], ['resticted'], ['bespoke-scheme']])(
+    'withholds the unrecognized classification %s, as search does (#66)',
+    (classification) => {
+      expect(isAccessWithheld({ access: { classification } })).toBe(true);
+    },
+  );
+
+  it.each([['public'], ['internal']])(
     'renders classification %s (label-only)',
     (classification) => {
       expect(isAccessWithheld({ access: { classification } })).toBe(false);
@@ -53,6 +60,7 @@ describe('isAccessWithheld', () => {
     expect(isAccessWithheld({ access: { visibility: 'private' } })).toBe(true);
     expect(isAccessWithheld({ access: { visibility: 'public' } })).toBe(false);
     expect(isAccessWithheld({ access: { visibility: 'internal' } })).toBe(false);
+    expect(isAccessWithheld({ access: { visibility: 'need-to-know' } })).toBe(true);
   });
 
   it('an empty label object is not withheld (no sensitive marking)', () => {
@@ -121,6 +129,44 @@ describe('authored frontmatter → access label (end to end)', () => {
       '---\nid: plain\ntitle: Plain\ncluster: docs\n---\n\nBody.',
     );
     expect(node.access).toBeUndefined();
+  });
+});
+
+describe('readAccessLabel — fails closed', () => {
+  it.each([[undefined], [null], [' '], [{}], [[]], [{ classification: '' }]])('reads %j as unlabeled', (value) => {
+    expect(readAccessLabel(value)).toBeUndefined();
+  });
+
+  it.each([[['restricted']], [true], [{ classification: ['restricted'] }], [{ clasification: 'restricted' }]])(
+    'reads the unreadable label %j as unknown',
+    (value) => {
+      expect(readAccessLabel(value)).toEqual({ classification: 'unknown' });
+    },
+  );
+});
+
+describe('document access labels', () => {
+  const doc = (access: string) => `---\nid: d\ntitle: D\ncluster: docs\naccess: ${access}\n---\nBody.\n`;
+
+  it('warns with the file name when a label is not recognized', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const access of ['resticted', '[restricted]', 'private']) {
+        expect(isAccessWithheld(parseMarkdownFile('content/typo.md', doc(access)))).toBe(true);
+        expect(warn).toHaveBeenLastCalledWith(expect.stringContaining('content/typo.md'));
+      }
+      warn.mockClear();
+      for (const access of ['restricted', 'internal', 'public', '{ visibility: private }', 'unknown', '']) {
+        parseMarkdownFile('content/fine.md', doc(access));
+      }
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('reads the label of a document that starts with a byte-order mark', () => {
+    expect(isAccessWithheld(parseMarkdownFile('content/bom.md', `\uFEFF${doc('restricted')}`))).toBe(true);
   });
 });
 

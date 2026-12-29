@@ -277,7 +277,7 @@ describe('FileSystemSource', () => {
   it('root-scan mode (contentPath:"") treats top-level *.md as authored content', async () => {
     const rootScanDir = await mkdtemp(join(tmpdir(), 'kbe-fs-rootscan-'));
     try {
-      await writeFile(join(rootScanDir, 'labeled.md'), '---\nid: labeled\ntitle: Labeled\ncluster: core\nidentity: "kg://person/jane-doe"\naccess: "internal-only"\n---\nBody.\n');
+      await writeFile(join(rootScanDir, 'labeled.md'), '---\nid: labeled\ntitle: Labeled\ncluster: core\nidentity: "kg://person/jane-doe"\naccess: "internal"\n---\nBody.\n');
       await writeFile(join(rootScanDir, 'plain.md'), '---\nid: plain\ntitle: Plain\ncluster: core\n---\nBody.\n');
       await writeFile(join(rootScanDir, 'README.md'), '# Readme\n');
 
@@ -292,7 +292,7 @@ describe('FileSystemSource', () => {
       const labeled = graph.nodes.find(n => n.id === 'labeled');
       const plain = graph.nodes.find(n => n.id === 'plain');
       expect(labeled?.identity).toBe('kg://person/jane-doe');
-      expect(labeled?.access).toEqual({ classification: 'internal-only' });
+      expect(labeled?.access).toEqual({ classification: 'internal' });
       // plain keeps the synthesized identity (CLI strips it downstream).
       expect(plain?.identity).toBe('urn:content:plain');
       expect(plain?.access).toBeUndefined();
