@@ -282,6 +282,18 @@ Holder.`;
     expect(plan?.tree.map(item => item.path)).toEqual(['a-b.ts', 'a', 'a/x.ts', 'pkg']);
   });
 
+  it.each([
+    ['mapped directory', 'a'],
+    ['implicit parent directory', 'a/b'],
+  ])('rejects a logical file colliding with a %s', (_label, target) => {
+    const dir = (path: string): GHTreeItem => ({ ...blob(path), type: 'tree' });
+
+    expect(() => planPathMapping(
+      [{ from: 'packages/app', to: target }],
+      [blob('a'), dir('packages/app')],
+    )).toThrow(/pathMappings collision/);
+  });
+
   it('translates paths for consumers, honouring segment boundaries', () => {
     expect(toLogicalPath(`${app}src/App.tsx`, mappings)).toBe('src/App.tsx');
     expect(toLogicalPath(`${app}canvas.html`, mappings)).toBe('canvas.html');

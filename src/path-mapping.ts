@@ -127,6 +127,7 @@ export function planPathMapping(
   const physicalFiles = new Map<string, string>();
   const physicalFilePaths = new Set<string>();
   const physicalDirs = new Set<string>();
+  const logicalDirs = new Set<string>();
   for (const item of tree) {
     const logical = toLogical(item.path);
     if (item.type === 'blob') {
@@ -137,11 +138,24 @@ export function planPathMapping(
       }
       physicalFiles.set(logical, item.path);
     }
-    if (item.type === 'tree') physicalDirs.add(item.path);
+    if (item.type === 'tree') {
+      physicalDirs.add(item.path);
+      logicalDirs.add(logical);
+    }
     const parts = item.path.split('/');
-    for (let i = 1; i < parts.length; i++) physicalDirs.add(parts.slice(0, i).join('/'));
+    for (let i = 1; i < parts.length; i++) {
+      physicalDirs.add(parts.slice(0, i).join('/'));
+      logicalDirs.add(toLogical(parts.slice(0, i).join('/')));
+    }
+    const logicalParts = logical.split('/');
+    for (let i = 1; i < logicalParts.length; i++) {
+      logicalDirs.add(logicalParts.slice(0, i).join('/'));
+    }
   }
   for (const logical of physicalFiles.keys()) {
+    if (logicalDirs.has(logical)) {
+      throw new Error(`pathMappings collision: "${logical}" is both a file and a directory after mapping`);
+    }
     const parts = logical.split('/');
     for (let i = 1; i < parts.length; i++) {
       const dir = parts.slice(0, i).join('/');
