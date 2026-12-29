@@ -35,8 +35,7 @@ import {
   PROVIDER_API_VERSION,
   checkProviderCompatibility,
 } from '@anokye-labs/kbexplorer-core'
-import { isAbsolute, resolve, sep as pathSep } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { resolveImportBaseUrl } from './plugin-import-base'
 import { WikipediaProvider } from './providers/wikipedia-provider'
 import { OrgChartProvider } from './providers/orgchart-provider'
 
@@ -57,33 +56,6 @@ type SpecifierKind = 'local' | 'bare' | 'rejected'
 
 export interface LoadExternalProvidersOptions {
   importBaseUrl?: string | URL
-}
-
-function resolveImportBaseUrl(importBaseUrl: string | URL): URL {
-  if (importBaseUrl instanceof URL) {
-    const normalizedBaseUrl = new URL(importBaseUrl.href)
-    if (normalizedBaseUrl.protocol === 'file:' && !normalizedBaseUrl.pathname.endsWith('/')) {
-      normalizedBaseUrl.pathname = `${normalizedBaseUrl.pathname}/`
-    }
-    return normalizedBaseUrl
-  }
-
-  if (importBaseUrl.startsWith('file:')) {
-    const normalizedBaseUrl = new URL(importBaseUrl)
-    if (normalizedBaseUrl.protocol === 'file:' && !normalizedBaseUrl.pathname.endsWith('/')) {
-      normalizedBaseUrl.pathname = `${normalizedBaseUrl.pathname}/`
-    }
-    return normalizedBaseUrl
-  }
-
-  const absolutePath = isAbsolute(importBaseUrl)
-    ? importBaseUrl
-    : resolve(importBaseUrl)
-  const normalizedPath = absolutePath.endsWith(pathSep)
-    ? absolutePath
-    : `${absolutePath}${pathSep}`
-
-  return pathToFileURL(normalizedPath)
 }
 
 /**
