@@ -87,6 +87,32 @@ describe('workspace-nested graph relationships', () => {
     ]);
   });
 
+  it.each([
+    ['content/page.md', '../src/App.tsx', 'src/App.tsx'],
+    ['packages/template-atlas/content/page.md', '../src/App.tsx', 'packages/template-atlas/src/App.tsx'],
+    ['packages/@scope/template-atlas/content/guides/page.md', '../../src/App.tsx', 'packages/@scope/template-atlas/src/App.tsx'],
+    ['content/page.md', '../packages/template-atlas/src/App.tsx', 'packages/template-atlas/src/App.tsx'],
+    ['packages/template-atlas/src/docs/page.md', '../App.tsx', 'packages/template-atlas/src/App.tsx'],
+    ['content/page.md', '../other/../src/App.tsx', 'src/App.tsx'],
+  ])('resolves parent-relative Markdown links from %s', (source, target, resolved) => {
+    const node = parseMarkdownFile(source, `[App](${target})\nAlso \`${target}\`.`);
+    expect(node.connections).toEqual(expect.arrayContaining([
+      expect.objectContaining({ to: resolved, type: 'references', source: 'inline' }),
+      expect.objectContaining({ to: `file-${resolved}`, type: 'references', source: 'inferred' }),
+    ]));
+    expect(node.connections.filter(c => c.to === `file-${resolved}`)).toHaveLength(1);
+    const tree = [{ path: resolved, type: 'blob' as const, mode: '', sha: '', url: '' }];
+    const graph = buildGraph([node, ...treeToNodes(tree, 'template')], []);
+    expect(graph.edges).toContainEqual(expect.objectContaining({
+      from: node.id, to: `file-${resolved}`, type: 'references',
+    }));
+  });
+
+  it('does not resolve parent-relative paths above the repository root', () => {
+    const node = parseMarkdownFile('content/page.md', '[App](../../src/App.tsx)');
+    expect(node.connections.filter(c => c.type === 'references')).toEqual([]);
+  });
+
   it('handles long path-like input and punctuation without suffix references', () => {
     const node = parseMarkdownFile('content/page.md', [
       'src/'.repeat(20_000),

@@ -129,6 +129,21 @@ function parseFrontmatter(raw: string): { data: Record<string, unknown>; content
   }
 }
 
+function resolveParentRelativePath(source: string, target: string): string | undefined {
+  if (!target.startsWith('../')) return target;
+  const parts = source.split('/');
+  parts.pop();
+  for (const part of target.split('/')) {
+    if (part === '..') {
+      if (!parts.length) return undefined;
+      parts.pop();
+    } else if (part && part !== '.') {
+      parts.push(part);
+    }
+  }
+  return parts.join('/');
+}
+
 export function parseMarkdownFile(path: string, raw: string): KBNode {
   const { data, content } = parseFrontmatter(raw);
   const fm = data as Partial<AuthoredFrontmatter>;
@@ -142,8 +157,10 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
   // Extract inline markdown links: [text](target)
   const connectedTo = new Set(connections.map(c => c.to));
   for (const m of content.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
-    const target = m[2]!.trim();
-    if (target.startsWith('http') || target.startsWith('#') || target.startsWith('/')) continue;
+    const rawTarget = m[2]!.trim();
+    if (rawTarget.startsWith('http') || rawTarget.startsWith('#') || rawTarget.startsWith('/')) continue;
+    const target = resolveParentRelativePath(path, rawTarget);
+    if (!target) continue;
     if (target.match(/\.(png|jpg|jpeg|gif|svg|webp)$/i)) continue;
     if (connectedTo.has(target)) continue;
     connections.push({ to: target, type: 'references', description: m[1]!, source: 'inline' });
@@ -152,10 +169,11 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
 
   // Extract file path references: src/path/file.ts, scripts/file.js, etc.
   for (const m of content.matchAll(/(?<![\w@./:-])[\w@.-]+(?:\/[\w@.-]+)+/g)) {
-    const path = m[0].startsWith('./') ? m[0].slice(2) : m[0];
-    let end = path.length;
-    while (path[end - 1] === '.') end--;
-    const filePath = path.slice(0, end);
+    const candidate = m[0].startsWith('./') ? m[0].slice(2) : m[0];
+    let end = candidate.length;
+    while (candidate[end - 1] === '.') end--;
+    const filePath = resolveParentRelativePath(path, candidate.slice(0, end));
+    if (!filePath) continue;
     const parts = filePath.split('/');
     if (!parts.slice(0, -1).some(part => ['src', 'scripts', 'content', 'public'].includes(part))) continue;
     if (!/\.\w+$/.test(parts[parts.length - 1]!)) continue;
