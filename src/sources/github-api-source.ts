@@ -521,7 +521,8 @@ export class GitHubApiSource implements RepoSource {
    * dotfile-named children, mirroring the local source's `listNodemapDir`.
    */
   private listNodemapDirFromTree(tree: GHTreeItem[], dir: string): Promise<GHTreeItem[]> {
-    const prefix = `${dir}/`;
+    const normalized = dir.replace(/\/+$/, '');
+    const prefix = normalized ? `${normalized}/` : '';
     const out = tree.filter(item => {
       if (!item.path.startsWith(prefix)) return false;
       const rest = item.path.slice(prefix.length);

@@ -19,6 +19,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { GitHubApiSource } from '../github-api-source';
 import { buildManifest } from '../build-manifest';
+import { loadKnowledgeBase } from '../../loader';
+import { DEFAULT_CONFIG } from '../../default-config';
 
 const source = { owner: 'acme', repo: 'gh-manifest-repo', branch: 'main', path: 'content' };
 
@@ -162,6 +164,24 @@ describe('GitHubApiSource — parity with FileSystemSource for engine#23 fields'
       'packages/app/src/main.ts',
       'packages/app/src/target.ts',
     ]);
+  });
+
+  it('lists mapped nodemap directories with a trailing slash', async () => {
+    const previous = fileContents['nodemap.yaml']!;
+    fileContents['nodemap.yaml'] = 'nodes:\n  - id: source-dir\n    directory: src/\n';
+    try {
+      const apiSource = new GitHubApiSource(source, 'standard');
+      const graph = await loadKnowledgeBase(DEFAULT_CONFIG, {
+        source: apiSource,
+        pathMappings: [{ from: 'packages/app/src', to: 'src' }],
+      });
+      const directory = graph.nodes.find(node => node.id === 'source-dir');
+      expect(directory?.source).toEqual({ type: 'file', path: 'packages/app/src/' });
+      expect(directory?.rawContent).toContain('main.ts');
+      expect(directory?.rawContent).toContain('target.ts');
+    } finally {
+      fileContents['nodemap.yaml'] = previous;
+    }
   });
 
   it('populates nodemapRaw/nodemapFiles/nodemapDirs/themeFileRaw/branches/repoMetadata', async () => {

@@ -100,6 +100,20 @@ describe('graph store fingerprints', () => {
     expect((await key(changedTree, mappings)).contentHash).not.toEqual((await key(data, mappings)).contentHash);
   });
 
+  it('includes hidden mapping inventory in the mapped authored fingerprint', async () => {
+    const before: RepoData = { ...data, tree: [], pathMappingTree: [] };
+    const after: RepoData = {
+      ...before,
+      pathMappingTree: [{ path: 'scripts/build.ts', type: 'blob' }],
+    };
+    const mappings = [{ from: 'packages/app/src', to: 'src' }];
+    const key = (repoData: RepoData, selectedMappings?: typeof mappings) =>
+      buildProviderResultCacheKey(source, config, repoData, 'authored', undefined, undefined, selectedMappings);
+
+    expect(await key(after)).toEqual(await key(before));
+    expect((await key(after, mappings)).contentHash).not.toEqual((await key(before, mappings)).contentHash);
+  });
+
   it('scopes source changes to the provider data slice', async () => {
     const changedTree = {
       ...data,

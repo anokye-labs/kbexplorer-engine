@@ -39,7 +39,10 @@ export function buildProviderResultCacheKey(
   return contentHashFor({
     // Omitted when unused so existing cache keys stay valid.
     ...(pathMappings?.length
-      ? { pathMappings: [...pathMappings].sort((a, b) => a.from.localeCompare(b.from)) }
+      ? {
+          pathMappings: [...pathMappings].sort((a, b) => a.from.localeCompare(b.from)),
+          pathMappingDerivation: 2,
+        }
       : {}),
     apiVersion: GRAPH_STORE_API_VERSION,
     cacheKeyVersion: GRAPH_STORE_CACHE_KEY_VERSION,
@@ -49,8 +52,8 @@ export function buildProviderResultCacheKey(
     previousContentHash,
     config,
     data: stableProviderData(data, providerId),
-    ...(providerId === 'authored' && pathMappings?.length
-      ? { authoredFilePaths: data.tree.filter(item => item.type === 'blob').map(item => item.path) }
+    ...((providerId === 'authored' || providerId === GRAPH_STORE_PROVIDER_ID) && pathMappings?.length
+      ? { authoredFilePaths: (data.pathMappingTree ?? data.tree).filter(item => item.type === 'blob').map(item => item.path) }
       : {}),
     ...(providerId === 'files' || providerId === GRAPH_STORE_PROVIDER_ID
       ? { fileTree: { maxDirectoryDepth: fileTree?.maxDirectoryDepth ?? 2 } }
