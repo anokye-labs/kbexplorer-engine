@@ -72,7 +72,8 @@ export interface BuildManifestOptions {
    * Keep documents whose access label withholds them. Off by default: a manifest
    * is usually bundled into a site, where anyone who can load the page can read
    * all of it, including text the graph hides (#65). Turn it on only when
-   * everyone who can load the site may read every file.
+   * everyone who can load the site may read every file, or for an unpublished
+   * manifest used to validate or analyze the complete repository.
    * Markdown whose access cannot be read is omitted even with this option.
    */
   includeWithheld?: boolean;

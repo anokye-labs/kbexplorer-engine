@@ -9,7 +9,7 @@
 import { renderSafeMarkdown } from './safe-markdown';
 import yaml from 'yaml';
 import type { KBNode, DisplayMode, NodeSource, Connection } from '@anokye-labs/kbexplorer-core';
-import { isDocumentWithheld, splitIntoSections } from './parser';
+import { isDocumentWithheld, isMarkdownDocument, splitIntoSections } from './parser';
 import type { GHTreeItem } from './github-types';
 import { normalizeRepoPath } from './withheld';
 
@@ -599,7 +599,7 @@ export async function collectNodemapData(
     if (content !== null) {
       nodemapFiles[path] = content;
       unavailableNodemapPaths.delete(normalized);
-    } else if (/\.(?:md|mdx|markdown)$/i.test(normalized)) {
+    } else if (isMarkdownDocument(normalized)) {
       unavailableNodemapPaths.add(normalized);
     }
   };
@@ -637,7 +637,7 @@ export async function collectNodemapData(
       const items = await listDirectory(dir);
       nodemapDirs[dir] = items;
       for (const item of items) {
-        if (item.type !== 'blob' || !/\.(?:md|mdx|markdown)$/i.test(item.path)) continue;
+        if (item.type !== 'blob' || !isMarkdownDocument(item.path)) continue;
         const path = normalizeRepoPath(item.path);
         if (nodemapFiles[path] !== undefined) continue;
         const content = await readFile(path);

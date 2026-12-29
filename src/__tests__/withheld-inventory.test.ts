@@ -186,6 +186,31 @@ describe('withheld paths across repository inventories', () => {
     expect(authored.nodes[0]!.rawContent).not.toContain('secret.md');
   });
 
+  it('checks .mmd directory entries and fails closed on unreadable ones', async () => {
+    const source = new FileSystemSource('/unused', {
+      tree: [
+        { path: 'nodemap.yaml', type: 'blob' },
+        { path: 'docs/secret.mmd', type: 'blob' },
+        { path: 'docs/unreadable.mmd', type: 'blob' },
+        { path: 'docs/open.mmd', type: 'blob' },
+      ],
+      readFile: async path => {
+        if (path === 'nodemap.yaml') return 'nodes:\n  - id: docs\n    directory: docs\n';
+        if (path === 'docs/secret.mmd') return withheldMarkdown;
+        if (path === 'docs/open.mmd') return '# Open';
+        return null;
+      },
+      listDir: async () => [
+        { path: 'docs/secret.mmd', type: 'blob' },
+        { path: 'docs/unreadable.mmd', type: 'blob' },
+        { path: 'docs/open.mmd', type: 'blob' },
+      ],
+    });
+    const manifest = await buildManifest(source);
+    expect(manifest.nodemapDirs?.docs?.map(item => item.path)).toEqual(['docs/open.mmd']);
+    expect(manifest.tree.map(item => item.path)).toEqual(['nodemap.yaml', 'docs/open.mmd']);
+  });
+
   it('does not serialize listed Markdown whose access could not be read', async () => {
     const source = new FileSystemSource('/unused', {
       tree: [

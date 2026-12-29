@@ -221,6 +221,13 @@ decides whether to enforce it. Neither automatically runs during loading,
 and both analyze the narrow authored inline-link graph rather than the final
 provider graph with inferred edges.
 
+For complete repository validation or analysis, build a separate, unpublished
+manifest with `buildManifest(source, { includeWithheld: true })`. A publication
+manifest omits withheld targets, so references to them may appear broken. The
+analysis manifest can contain restricted text and filenames: do not publish it
+or expose its results to unauthorized users. Unreadable nodemap Markdown remains
+omitted even with this option.
+
 [`deriveNeeds`, `compareContent` and `enrichFromManifest`](../src/catalogue/index.ts)
 are data-in/data-out catalogue helpers. CLI output, exit codes, scheduling and
 policy belong to callers. Golden fixtures in

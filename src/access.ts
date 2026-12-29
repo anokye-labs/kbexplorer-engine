@@ -23,35 +23,46 @@ export {
   isExcludedByDefault,
 } from '@anokye-labs/kbexplorer-core';
 
-/** Nothing was written: absent, blank, or a list or map with only blank values. */
-function isBlank(value: unknown, ancestors = new WeakSet<object>): boolean {
+/** A field with nothing in it: absent, a blank string, `{}`, or a list of blanks. */
+function isBlankField(value: unknown): boolean {
   if (value === undefined || value === null) return true;
   if (typeof value === 'string') return value.trim() === '';
-  if (typeof value !== 'object') return false;
-  if (ancestors.has(value)) return false;
-
-  ancestors.add(value);
-  for (const child of Object.values(value)) {
-    if (!isBlank(child, ancestors)) {
-      ancestors.delete(value);
-      return false;
-    }
+  if (Array.isArray(value)) {
+    return value.every(item => item === null || (typeof item === 'string' && item.trim() === ''));
   }
-  ancestors.delete(value);
-  return true;
+  return isRecord(value) && Object.keys(value).length === 0;
+}
+
+/** A plain map, as YAML and JSON produce; not a list or a `Date`. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Object.prototype.toString.call(value) === '[object Object]';
+}
+
+const INHERITED_NAMES = new Set(
+  Object.getOwnPropertyNames(Object.prototype).map(name => name.toLowerCase()),
+);
+
+/** Something was written for this policy field, but it isn't a usable token. */
+function isUnreadableToken(value: unknown): boolean {
+  if (isBlankField(value)) return false;
+  return typeof value !== 'string' || INHERITED_NAMES.has(value.trim().toLowerCase());
 }
 
 /**
  * Read an authored `access` value, failing closed: `undefined` only when nothing
- * was written, and `unknown` (withheld) when something was but can't be read.
+ * was written, and `unknown` (withheld) when any part that sets the policy was
+ * written but can't be read.
  *
- * Core 0.6.0 returns `undefined` for both; the fallback keeps a wholly
- * unreadable label from publishing its resource whichever core is installed
- * (anokye-labs/kbexplorer-core#101).
+ * Core 0.6.0 drops the unreadable parts and keeps the rest, which would show
+ * `{ classification: [restricted], visibility: public }`. The checks here hold
+ * whichever core is installed (anokye-labs/kbexplorer-core#101).
  */
 export function readAccessLabel(value: unknown): KBAccessLabel | undefined {
-  if (isBlank(value)) return undefined;
-  return coerceAccessLabel(value) ?? { classification: 'unknown' };
+  if (isBlankField(value)) return undefined;
+  if (isRecord(value) && Object.values(value).every(isBlankField)) return undefined;
+  const label = coerceAccessLabel(value) ?? { classification: 'unknown' };
+  const tokens = isRecord(value) ? [value.classification, value.visibility] : [value];
+  return tokens.some(isUnreadableToken) ? { ...label, classification: 'unknown' } : label;
 }
 
 /** True when an access label withholds its resource from the graph and manifest. */
@@ -77,7 +88,9 @@ const RECOGNIZED_VISIBILITIES = new Set(['public', 'internal', 'private']);
 export function isLabelUnrecognized(value: unknown): boolean {
   const label = readAccessLabel(value);
   if (!label) return false;
-  if (label.classification === 'unknown' && !coerceAccessLabel(value)) return true;
+  const authored = isRecord(value) ? value.classification : value;
+  const saysUnknown = typeof authored === 'string' && authored.trim().toLowerCase() === 'unknown';
+  if (label.classification === 'unknown' && !saysUnknown) return true;
   const known = (token: string | undefined, set: Set<string>) =>
     token === undefined || set.has(token.trim().toLowerCase());
   return !known(label.classification, RECOGNIZED_CLASSIFICATIONS) || !known(label.visibility, RECOGNIZED_VISIBILITIES);

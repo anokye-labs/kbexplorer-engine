@@ -12,6 +12,7 @@ import { loadKnowledgeBase } from '../loader';
 import { buildManifest } from '../sources/build-manifest';
 import { FileSystemSource } from '../sources/filesystem-source';
 import { ManifestSource } from '../sources/manifest-source';
+import { validateGraph } from '../validate-graph';
 
 const PHRASE = 'PHRASE-THAT-MUST-NOT-SHIP';
 
@@ -112,6 +113,29 @@ describe('manifest: withheld documents are left out (#65)', () => {
     expect(manifest.tree).toEqual([]);
   });
 
+  it.each(['mmd', 'mmmd', 'MMD'])('withholds structural .%s Markdown', async (extension) => {
+    const path = `.github/secret.${extension}`;
+    const openPath = `.github/open.${extension}`;
+    const contents: Record<string, string> = {
+      [path]: doc('secret', 'access: restricted\n', PHRASE),
+      [openPath]: doc('visible', 'access: public\n', 'PUBLIC-STRUCTURAL-DOCUMENT'),
+    };
+    const source = new FileSystemSource('/unused', {
+      tree: [path, openPath].map(item => ({ path: item, type: 'blob' as const })),
+      readFile: async item => contents[item] ?? null,
+    });
+    const manifest = await buildManifest(source);
+    expect(manifest.tree.map(item => item.path)).toEqual([openPath]);
+    expect(manifest.structuralFiles?.[path]).toBeUndefined();
+    expect(manifest.structuralFiles?.[openPath]).toBe(contents[openPath]);
+    const privateManifest = await buildManifest(source, { includeWithheld: true });
+    for (const input of [source, new ManifestSource(privateManifest, DEFAULT_CONFIG)]) {
+      const { graph } = await loadKnowledgeBase(input, DEFAULT_CONFIG);
+      expect(JSON.stringify(graph)).not.toContain(PHRASE);
+      expect(JSON.stringify(graph)).toContain('PUBLIC-STRUCTURAL-DOCUMENT');
+    }
+  });
+
   it('keeps them with includeWithheld, and the graph still hides them', async () => {
     const manifest = await buildManifest(source(), { includeWithheld: true });
     expect(manifest.authoredContent['content/plain.md']).toContain(PHRASE);
@@ -121,6 +145,25 @@ describe('manifest: withheld documents are left out (#65)', () => {
     expect(graph.nodes.some((n) => n.id === 'open')).toBe(true);
     const text = graph.nodes.map((n) => `${n.content} ${n.rawContent}`).join(' ');
     expect(text).not.toContain(PHRASE);
+  });
+
+  it('can validate references to withheld files using an unpublished manifest', async () => {
+    const docs: Record<string, string> = {
+      'content/open.md': '---\nid: open\n---\n[Secret](secret)\n',
+      'content/secret.md': '---\nid: secret\naccess: restricted\n---\nSecret\n',
+      'nodemap.yaml': 'nodes:\n  - id: secret-file\n    file: content/secret.md\n',
+    };
+    const input = new FileSystemSource('/unused', {
+      tree: Object.keys(docs).map(path => ({ path, type: 'blob' as const })),
+      readFile: async path => docs[path] ?? null,
+    });
+    const published = await buildManifest(input);
+    const analysis = await buildManifest(input, { includeWithheld: true });
+    expect(validateGraph(published).findings.map(f => f.rule)).toEqual(expect.arrayContaining([
+      'broken-inline-link', 'missing-nodemap-path',
+    ]));
+    expect(validateGraph(analysis).errorCount).toBe(0);
+    expect(analysis.authoredContent['content/secret.md']).toBe(docs['content/secret.md']);
   });
 
   it('does not change a manifest without withheld documents', async () => {

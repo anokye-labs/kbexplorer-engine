@@ -149,9 +149,14 @@ export function readDocumentAccessLabel(path: string, raw: string): KBAccessLabe
   return readAccessLabel(data.access);
 }
 
+/** True for Markdown extensions handled by content and structural providers. */
+export function isMarkdownDocument(path: string): boolean {
+  return /\.(?:m*md|mdx|markdown)$/i.test(path);
+}
+
 /** True when a file is Markdown and its access label withholds it. */
 export function isDocumentWithheld(path: string, raw: string): boolean {
-  return /\.(?:md|mdx|markdown)$/i.test(path) && isLabelWithheld(readDocumentAccessLabel(path, raw));
+  return isMarkdownDocument(path) && isLabelWithheld(readDocumentAccessLabel(path, raw));
 }
 
 function resolveParentRelativePath(source: string, target: string): string | undefined {
