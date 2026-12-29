@@ -140,51 +140,6 @@ afterEach(() => {
 });
 
 describe('GitHubApiSource — parity with FileSystemSource for engine#23 fields', () => {
-  it('treats empty responses for nonempty tree entries as unreadable even when already fetched', async () => {
-    const emptyPaths = [
-      'content/alpha.md',
-      '.github/empty.md',
-      'content-model/entities/empty.md',
-      'README.md',
-      'docs/unfetched.md',
-    ];
-    const tree = [
-      ...treeFixture.tree,
-      ...emptyPaths.slice(1, 3).map(path => ({ path, type: 'blob', size: 10 })),
-      { path: 'docs/unfetched.md', type: 'blob', size: 10 },
-      { path: 'content/zero.md', type: 'blob', size: 0 },
-      { path: 'content/unknown.md', type: 'blob' },
-    ];
-    const respond = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation((url: string) => {
-      if (url.includes('/git/trees/')) return mockFetchSuccess({ tree });
-      if (url.includes('/contents/nodemap.yaml?')) {
-        return mockFetchSuccess({ content: base64('nodes:\n  - id: alpha\n    file: content/alpha.md\n  - id: docs\n    directory: docs\n'), encoding: 'base64' });
-      }
-      if ([...emptyPaths, 'content/zero.md', 'content/unknown.md'].some(path => url.includes(`/contents/${path}?`))) {
-        return mockFetchSuccess({ content: '', encoding: 'base64' });
-      }
-      return respond(url);
-    });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const apiSource = new GitHubApiSource(source, 'standard');
-
-    const data = await apiSource.getRepoData();
-    expect(new Set(data.unavailableNodemapPaths)).toEqual(new Set(emptyPaths));
-    expect(data.nodemapFiles?.['content/alpha.md']).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not read 5 Markdown files'));
-
-    const manifest = await buildManifest(apiSource, { includeWithheld: true });
-    for (const path of emptyPaths) expect(JSON.stringify(manifest.tree)).not.toContain(path);
-    expect(manifest.nodemapDirs?.docs).toEqual([]);
-    expect(manifest.authoredContent['content/alpha.md']).toBeUndefined();
-    expect(manifest.structuralFiles?.['.github/empty.md']).toBeUndefined();
-    expect(manifest.contentModel?.files['entities/empty.md']).toBeUndefined();
-    expect(manifest.readme).toBeNull();
-    expect(manifest.authoredContent['content/zero.md']).toBe('');
-    expect(manifest.authoredContent['content/unknown.md']).toBe('');
-  });
-
   it('acquires authored Markdown under a relocated configured contentPath', async () => {
     const apiSource = new GitHubApiSource({ ...source, path: 'docs' }, 'standard');
     const data = await apiSource.getRepoData({
@@ -209,87 +164,6 @@ describe('GitHubApiSource — parity with FileSystemSource for engine#23 fields'
       'packages/app/src/main.ts',
       'packages/app/src/target.ts',
     ]);
-  });
-
-  it('reuses directory Markdown reads during access inspection', async () => {
-    const previous = fileContents['nodemap.yaml']!;
-    fileContents['nodemap.yaml'] = 'nodes:\n  - id: docs\n    directory: docs/\n';
-    const path = 'docs/physical.md';
-    let reads = 0;
-    const respond = fetchMock.getMockImplementation()!;
-    try {
-      fetchMock.mockImplementation((url: string) => {
-        if (url.includes('/git/trees/')) {
-          return mockFetchSuccess({
-            tree: [...treeFixture.tree, { path, type: 'blob', size: 12 }],
-          });
-        }
-        if (url.includes(`/contents/${path}?`)) {
-          reads += 1;
-          return reads === 1
-            ? mockFetchSuccess({ content: base64('# Public'), encoding: 'base64' })
-            : mockFetchNotFound();
-        }
-        return respond(url);
-      });
-
-      const data = await new GitHubApiSource(source, 'standard').getRepoData();
-
-      expect(reads).toBe(1);
-      expect(data.nodemapDirs?.['docs/']).toContainEqual({ path, type: 'blob', size: 12 });
-      expect(data.unavailableNodemapPaths).toBeUndefined();
-    } finally {
-      fileContents['nodemap.yaml'] = previous;
-    }
-  });
-
-  it('reuses mapped directory access decisions without dropping withheld bodies or unreadable paths', async () => {
-    const previous = fileContents['nodemap.yaml']!;
-    const saved: Record<string, string | undefined> = {};
-    const paths = [
-      'packages/app/docs/public.md',
-      'packages/app/docs/private.md',
-      'packages/app/docs/unreadable.md',
-    ];
-    saved['nodemap.yaml'] = previous;
-    saved[paths[0]!] = fileContents[paths[0]!];
-    saved[paths[1]!] = fileContents[paths[1]!];
-    fileContents['nodemap.yaml'] = 'nodes:\n  - id: docs\n    directory: docs/\n';
-    fileContents[paths[0]!] = '# Public\n';
-    fileContents[paths[1]!] = '---\naccess: restricted\n---\nPrivate body\n';
-    const respond = fetchMock.getMockImplementation()!;
-    try {
-      fetchMock.mockImplementation((url: string) => {
-        if (url.includes('/git/trees/')) {
-          return mockFetchSuccess({
-            tree: [
-              ...treeFixture.tree,
-              ...paths.map(path => ({ path, type: 'blob', size: 20 })),
-            ],
-          });
-        }
-        return respond(url);
-      });
-
-      const apiSource = new GitHubApiSource(source, 'standard');
-      const data = await apiSource.getRepoData({
-        pathMappings: [{ from: 'packages/app/docs', to: 'docs' }],
-      });
-
-      expect(requestedUrls.filter(url => url.includes(`/contents/${paths[0]}?`))).toHaveLength(1);
-      expect(requestedUrls.filter(url => url.includes(`/contents/${paths[1]}?`))).toHaveLength(2);
-      expect(requestedUrls.filter(url => url.includes(`/contents/${paths[2]}?`))).toHaveLength(1);
-      expect(data.nodemapFiles?.[paths[1]!]).toBe(fileContents[paths[1]!]);
-      expect(data.unavailableNodemapPaths).toContain(paths[2]);
-      expect(data.nodemapDirs?.['packages/app/docs/']).toHaveLength(3);
-    } finally {
-      fileContents['nodemap.yaml'] = saved['nodemap.yaml']!;
-      for (const path of paths) {
-        const content = saved[path];
-        if (content === undefined) delete fileContents[path];
-        else fileContents[path] = content;
-      }
-    }
   });
 
   it('lists mapped nodemap directories with a trailing slash', async () => {

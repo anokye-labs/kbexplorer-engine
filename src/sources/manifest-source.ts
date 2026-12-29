@@ -97,7 +97,6 @@ export class ManifestSource implements RepoSource {
     if (manifest.nodemapDirs !== undefined) {
       data.nodemapDirs = manifest.nodemapDirs as Record<string, GHTreeItem[]>;
     }
-    if (manifest.withheldPaths !== undefined) data.withheldPaths = manifest.withheldPaths;
     return data;
   }
 

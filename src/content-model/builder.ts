@@ -44,7 +44,6 @@ import {
   urnLocalId,
 } from './schema-reader';
 import { assignIdentity } from '../identity';
-import { isDocumentWithheld } from '../parser';
 
 /** Provider id under which content-model nodes are emitted. */
 export const CONTENT_MODEL_PROVIDER = 'content-model';
@@ -152,15 +151,13 @@ function detectOrg(
 
 /** Look up a companion file (e.g. sibling `.md`) for an entity file. */
 function companionBody(
-  source: ContentModelSource,
+  files: Record<string, string>,
   entityPath: string,
   ext: string | undefined,
 ): string | undefined {
   if (!ext) return undefined;
   const companion = entityPath.replace(YAML_RE, ext);
-  const body = companion !== entityPath ? source.files[companion] : undefined;
-  if (body === undefined || isDocumentWithheld(`${source.root}/${companion}`, body)) return undefined;
-  return body;
+  return companion !== entityPath ? files[companion] : undefined;
 }
 
 // ── Pass 2: walk + index ───────────────────────────────────
@@ -215,7 +212,7 @@ function walkEntities(schema: ContentModelSchema, source: ContentModelSource, di
       urn,
       record,
       nativeType,
-      body: companionBody(source, path, convention.companionExt),
+      body: companionBody(source.files, path, convention.companionExt),
       path,
       raw,
     };

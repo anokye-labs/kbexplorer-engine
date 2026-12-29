@@ -18,7 +18,7 @@
  */
 import { renderSafeMarkdown } from './safe-markdown';
 import type { KBNode } from '@anokye-labs/kbexplorer-core';
-import { directoryPathMentioned, extractIssueRefs, isDocumentWithheld, splitIntoSections } from './parser';
+import { directoryPathMentioned, extractIssueRefs, splitIntoSections } from './parser';
 
 /**
  * Source-agnostic input the transform stage needs beyond the provider nodes.
@@ -61,7 +61,7 @@ function selectDirNodes(nodes: KBNode[]): KBNode[] {
 export const readmeTransform: GraphTransform = {
   name: 'readme',
   apply(nodes, ctx) {
-    if (!ctx.readme || isDocumentWithheld('README.md', ctx.readme)) return nodes;
+    if (!ctx.readme) return nodes;
 
     const readme = ctx.readme;
     const issueNodes = selectIssueNodes(nodes);

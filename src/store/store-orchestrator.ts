@@ -8,7 +8,6 @@ import type {
 } from '@anokye-labs/kbexplorer-core';
 import { extractClusters } from '../parser';
 import { buildGraph } from '../graph';
-import { filterAccessWithheld, isAccessWithheld } from '../access';
 import type { ProviderRegistry, ProviderResult } from '../providers';
 import {
   applyTransforms,
@@ -53,7 +52,7 @@ export async function orchestrateWithProviderResultStore(
       continue;
     }
 
-    const result = await provider.resolve(config, filterAccessWithheld(allNodes));
+    const result = await provider.resolve(config, allNodes);
     allNodes.push(...result.nodes);
     const value: ProviderResult = cloneProviderResult({ nodes: allNodes, edges: [] });
     await store.put({
@@ -70,11 +69,8 @@ export async function orchestrateWithProviderResultStore(
     previousContentHash = await hashProviderResultPrefix(provider.id, allNodes);
   }
 
-  const withheldNodes = allNodes.filter(isAccessWithheld);
-  // Filter first: a transform may copy a node's text into nodes without its label.
-  const transformed = applyTransforms(filterAccessWithheld(allNodes), ctx, transforms);
-  const visibleNodes = filterAccessWithheld(transformed);
-  return buildGraph([...transformed, ...withheldNodes], extractClusters(visibleNodes, config), config.identity);
+  const transformed = applyTransforms(allNodes, ctx, transforms);
+  return buildGraph(transformed, extractClusters(transformed, config), config.identity);
 }
 
 function dependencyFor(

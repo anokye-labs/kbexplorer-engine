@@ -74,8 +74,6 @@ export interface RepoData {
   nodemapRaw: string | null;
   nodemapFiles?: Record<string, string>;
   nodemapDirs?: Record<string, GHTreeItem[]>;
-  /** Listed Markdown paths, from a nodemap or the tree, that could not be read; fail closed. */
-  unavailableNodemapPaths?: string[];
   /** Glob lookup over authored/nodemap files (empty for sources without one). */
   listFiles: (pattern: string) => Promise<string[]>;
   issues: GHIssue[];
@@ -89,12 +87,6 @@ export interface RepoData {
   contentModel: ContentModelSource | null;
   readme: string | null;
   themeFileRaw?: string | null;
-
-  /** Repo-relative path of {@link themeFileRaw}, so that its access label can be checked. */
-  themeFilePath?: string;
-
-  /** Listed Markdown that is withheld but whose content the bundle does not carry. */
-  withheldPaths?: string[];
 }
 
 /**

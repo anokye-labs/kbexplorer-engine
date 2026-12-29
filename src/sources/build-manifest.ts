@@ -47,12 +47,7 @@
  * re-implementing the template script's nodemap-collection logic itself,
  * which is out of this issue's scope: see the issue's "non-goals").
  */
-import {
-  collectWithheldPaths,
-  isWithheldPath,
-  normalizeRepoPath,
-  omitWithheldContentModel,
-} from '../withheld';
+import { isDocumentWithheld } from '../parser';
 import type { RepoData, RepoPullRequest, RepoSource } from './repo-data';
 import type { RepoManifest } from './repo-manifest';
 
@@ -72,9 +67,7 @@ export interface BuildManifestOptions {
    * Keep documents whose access label withholds them. Off by default: a manifest
    * is usually bundled into a site, where anyone who can load the page can read
    * all of it, including text the graph hides (#65). Turn it on only when
-   * everyone who can load the site may read every file, or for an unpublished
-   * manifest used to validate or analyze the complete repository.
-   * Markdown whose access cannot be read is omitted even with this option.
+   * everyone who can load the site may read every file.
    */
   includeWithheld?: boolean;
 }
@@ -84,18 +77,22 @@ export interface BuildManifestOptions {
  * Names that other files mention, such as a link or a nodemap title, stay.
  */
 function omitWithheldDocuments(data: RepoData): RepoData {
-  const withheld = collectWithheldPaths(data);
+  const withheld = new Set<string>();
+  const contentMaps = [data.authoredContent, data.nodemapFiles ?? {}, data.structuralFiles];
+  if (data.readme !== null) contentMaps.push({ 'README.md': data.readme });
+  for (const files of contentMaps) {
+    for (const [path, raw] of Object.entries(files)) {
+      if (!withheld.has(path) && isDocumentWithheld(path, raw)) withheld.add(path);
+    }
+  }
   if (withheld.size === 0) return data;
 
-  // Count only. Documents with an unrecognized label are named by
-  // readDocumentAccessLabel, because their authors have something to fix.
   console.warn(
     `[kbexplorer] Left ${withheld.size} access-restricted file${withheld.size === 1 ? '' : 's'} out of the manifest.`,
   );
   const keepFiles = (files: Record<string, string>) =>
-    Object.fromEntries(Object.entries(files).filter(([path]) => !isWithheldPath(path, withheld)));
-  const keepItems = <T extends { path: string }>(items: T[]) =>
-    items.filter(({ path }) => !isWithheldPath(path, withheld));
+    Object.fromEntries(Object.entries(files).filter(([path]) => !withheld.has(path)));
+  const keepItems = <T extends { path: string }>(items: T[]) => items.filter(({ path }) => !withheld.has(path));
 
   return {
     ...data,
@@ -103,7 +100,6 @@ function omitWithheldDocuments(data: RepoData): RepoData {
     structuralFiles: keepFiles(data.structuralFiles),
     tree: keepItems(data.tree),
     readme: withheld.has('README.md') ? null : data.readme,
-    ...(data.themeFilePath && isWithheldPath(data.themeFilePath, withheld) ? { themeFileRaw: null } : {}),
     ...(data.nodemapFiles ? { nodemapFiles: keepFiles(data.nodemapFiles) } : {}),
     ...(data.nodemapDirs
       ? {
@@ -112,35 +108,6 @@ function omitWithheldDocuments(data: RepoData): RepoData {
           ),
         }
       : {}),
-    contentModel: omitWithheldContentModel(data.contentModel, withheld),
-  };
-}
-
-/** Unreadable nodemap Markdown is never serialized, even with opt-in inclusion. */
-function omitUnavailableNodemapPaths(data: RepoData): RepoData {
-  const unavailable = new Set((data.unavailableNodemapPaths ?? []).map(normalizeRepoPath));
-  if (unavailable.size === 0) return data;
-  const keepFiles = (files: Record<string, string>) =>
-    Object.fromEntries(Object.entries(files).filter(([path]) => !isWithheldPath(path, unavailable)));
-  const keepItems = <T extends { path: string }>(items: T[]) =>
-    items.filter(({ path }) => !isWithheldPath(path, unavailable));
-  return {
-    ...data,
-    authoredContent: keepFiles(data.authoredContent),
-    structuralFiles: keepFiles(data.structuralFiles),
-    tree: keepItems(data.tree),
-    readme: isWithheldPath('README.md', unavailable) ? null : data.readme,
-    ...(data.themeFilePath && isWithheldPath(data.themeFilePath, unavailable) ? { themeFileRaw: null } : {}),
-    ...(data.withheldPaths ? { withheldPaths: data.withheldPaths.filter(path => !isWithheldPath(path, unavailable)) } : {}),
-    ...(data.nodemapFiles ? { nodemapFiles: keepFiles(data.nodemapFiles) } : {}),
-    ...(data.nodemapDirs
-      ? {
-          nodemapDirs: Object.fromEntries(
-            Object.entries(data.nodemapDirs).map(([dir, items]) => [dir, keepItems(items)]),
-          ),
-        }
-      : {}),
-    contentModel: omitWithheldContentModel(data.contentModel, unavailable),
   };
 }
 
@@ -169,9 +136,7 @@ export async function buildManifest(
   options: BuildManifestOptions = {},
 ): Promise<RepoManifest> {
   const sourceData = await source.getRepoData();
-  const data = options.includeWithheld
-    ? omitUnavailableNodemapPaths(sourceData)
-    : omitWithheldDocuments(sourceData);
+  const data = options.includeWithheld ? sourceData : omitWithheldDocuments(sourceData);
 
   const manifest: RepoManifest = {
     configRaw: options.configRaw ?? null,
@@ -199,7 +164,6 @@ export async function buildManifest(
   if (Object.keys(data.structuralFiles).length > 0) manifest.structuralFiles = data.structuralFiles;
   if (data.contentModel) manifest.contentModel = data.contentModel;
   if (data.themeFileRaw) manifest.themeFileRaw = data.themeFileRaw;
-  if (options.includeWithheld && data.withheldPaths?.length) manifest.withheldPaths = data.withheldPaths;
 
   if (options.augmentFrom) {
     const live = await options.augmentFrom.getRepoData();
