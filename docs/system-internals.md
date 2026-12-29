@@ -14,11 +14,13 @@ shared domain contracts come from `@anokye-labs/kbexplorer-core`. See the
 | Import | Responsibilities and representative public symbols |
 | --- | --- |
 | `@anokye-labs/kbexplorer-engine` | [`src/index.ts`](../src/index.ts): `loadKnowledgeBase`, `registerProviders`, `ProviderRegistry`, `GraphProvider`, `ProviderResult`, built-in providers, `orchestrate*`, transforms, `buildGraph`, query helpers, parsers, identity, node types, `renderSafeMarkdown`, `buildManifest`, `validateGraph`, `assessGraph`, content-model and catalogue helpers. |
+| `@anokye-labs/kbexplorer-engine/browser` | [`src/browser.ts`](../src/browser.ts): the browser-safe GitHub source, loader, defaults, and associated types. |
 | `@anokye-labs/kbexplorer-engine/sources` | [`src/sources.ts`](../src/sources.ts): `RepoSource`, `RepoData`, `RepoManifest`, `ManifestSource`, `GitHubApiSource`, `FileSystemSource`, GitHub fetch functions, `CacheStore` and API errors. `buildManifest` is also exported here. |
 | `@anokye-labs/kbexplorer-engine/store` | [`src/store.ts`](../src/store.ts): store configuration, `SQLiteGraphStore`, byte stores, `SqliteByteStore`, fingerprinting and `orchestrateWithProviderResultStore`. |
 
 These are separate entry points, not separate npm packages. `tsup` builds ESM,
-CJS and declarations for each ([configuration](../tsup.config.ts)); Node
+CJS and declarations for each ([Node configuration](../tsup.config.ts),
+[browser configuration](../tsup.browser.config.ts)); Node
 `>=22.12` is supported. Import shared domain types such as `KBConfig`,
 `KBNode`, `KBEdge`, `KBGraph`, `Source`, `Resource` and `GraphStore` from
 Core, not by assuming the engine re-exports them. The engine's
@@ -27,12 +29,14 @@ contract; the plugin loader adapts Core's `resolve(context)` to the engine's
 `resolve(config, existingNodes)`. See [entrypoint tests](../tests/entrypoints.test.ts).
 
 The root is intended for Node and browser-like hosts and does not implement a
-UI. `FileSystemSource` uses Node filesystem APIs and is exposed only through
-`./sources`. Optional plugin loading uses dynamic imports and Node path/URL
-resolution; SQLite persistence has runtime-specific requirements described
-below. A portable import does not imply every optional feature works in every
-host. The [boundary tests](../tests/boundary.test.ts) enforce selected UI and
-platform restrictions, not a universal runtime compatibility proof.
+UI. Browser bundlers must honor the package's `browser` export condition.
+`FileSystemSource` uses Node filesystem APIs and is exposed only through
+`./sources`. Optional plugin loading uses dynamic imports; Node accepts
+filesystem paths as import bases, while browsers require absolute URLs. SQLite
+persistence has runtime-specific requirements described below. A portable
+import does not imply every optional feature works in every host. The
+[boundary tests](../tests/boundary.test.ts) enforce selected UI and platform
+restrictions, not a universal runtime compatibility proof.
 
 ## End-to-end data flow
 

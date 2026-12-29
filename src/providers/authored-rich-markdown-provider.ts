@@ -14,7 +14,7 @@
  * `assignIdentity` (`urn:content:<id>`, exactly like a plain authored doc) —
  * see {@link adaptIngestedNode}. We never touch the package's fs `.` export, so
  * no `node:fs` enters the SPA bundle (the `node:crypto` / `node:path` that
- * `./lib` imports are aliased to browser shims in `vite.config.ts`).
+ * `./lib` imports are aliased to browser shims in the browser build).
  *
  * The package's block/node shape differs from the template's rendering contract,
  * so {@link adaptIngestedNode} maps it:

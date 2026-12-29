@@ -2,9 +2,9 @@
 
 The runtime-agnostic engine for kbexplorer: it turns a knowledge-base source
 (a manifest, the GitHub API, or a local directory) into a computed `KBGraph`,
-and provides a small scriptable query API over that graph. The core (`.`) entry
-stays portable across Node and browser-like environments; Node-specific pieces
-(like `FileSystemSource`) live behind the `./sources` subpath.
+and provides a small scriptable query API over that graph. The root entry is
+portable across Node and browser-like environments. Node-specific adapters
+such as `FileSystemSource` live behind the `./sources` entry.
 
 ## Develop
 
@@ -20,6 +20,8 @@ npm test
 - `.` — the engine core: graph building (`buildGraph`), the unified loader
   (`loadKnowledgeBase`), the query helpers, providers, parsing, identity, and
   supporting types.
+- `./browser` — browser-safe GitHub source and loader, `DEFAULT_CONFIG`, and
+  their associated types.
 - `./sources` — source adapters (`ManifestSource`, `GitHubApiSource`,
   `FileSystemSource`) and the `RepoSource` / `RepoData` contracts.
 - `./store` — the optional sqlite-backed graph store entry point.
@@ -97,6 +99,50 @@ paths, and inspect directory nodes, containment, and authored-reference edges
 full same-input visual comparison required by
 [556](https://github.com/anokye-labs/kbexplorer-template/issues/556). Engine tests
 alone do **not** demonstrate behavioral or visual parity of the Template site.
+
+### Browser loading
+
+For GitHub loading, import the dedicated browser entry when bundling for a browser:
+
+```ts
+import {
+  DEFAULT_CONFIG, GitHubApiSource, loadKnowledgeBase,
+  type EngineEnv, type ResolutionPreset,
+} from '@anokye-labs/kbexplorer-engine/browser';
+
+const config = {
+  ...DEFAULT_CONFIG,
+  source: { owner: 'my-org', repo: 'my-kb', branch: 'main', path: 'content' },
+};
+const env: EngineEnv = { VITE_GH_API_BASE: 'http://localhost:3000' }; // GitHub API-compatible twin
+const preset: ResolutionPreset = 'standard'; // also 'summary' or 'full'
+const source = new GitHubApiSource(config.source, preset, env);
+const { graph } = await loadKnowledgeBase(source, config, env);
+
+// Alternatively, the default 'standard' source receives options.env too.
+const defaultGraph = await loadKnowledgeBase(config, { env });
+```
+
+Omit `VITE_GH_API_BASE` to use `https://api.github.com`. The positional form
+accepts `env` separately for engine settings such as the graph store; pass it
+to the source constructor as well for GitHub requests. Do not embed private
+tokens in browser bundles. A twin used by a browser must allow the application's
+origin via CORS.
+
+The root entry also supports browser bundlers that honor the package's
+`browser` export condition. Both browser builds bundle the rich-Markdown
+browser shims and exclude Node-only adapters and plugin path resolution. External provider module
+`importBaseUrl` values must be absolute URLs in browsers (relative filesystem
+paths remain supported by the Node entry); imported modules must be available
+to the browser. SQLite persistence still requires IndexedDB and a reachable
+sql.js WASM file, configurable with `graphStore.locateFile`.
+
+Template workspaces currently reject all Engine subpaths. After an Engine
+release containing this entrypoint is published, update the template's Engine
+minimum version and lockfile to that release, and allow exactly
+`@anokye-labs/kbexplorer-engine/browser` in its boundary policy. Do not
+generally allow Engine subpaths or `./sources`. Version 0.1.1 does not contain
+this entrypoint.
 
 ## Query API
 
