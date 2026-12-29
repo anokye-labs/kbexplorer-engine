@@ -445,16 +445,16 @@ function containsDirectoryPathMention(text: string, path: string): boolean {
   return false;
 }
 
-/** Match logical and physical spellings of a real file-tree directory node. */
+/** Match a mapped physical spelling of a real file-tree directory node. */
 export function directoryPathMentioned(
   text: string,
   node: KBNode,
   toPhysicalPath?: (path: string) => string,
 ): boolean {
-  if (!node.id.startsWith('dir-') || node.source.type !== 'file') return false;
+  if (!toPhysicalPath || !node.id.startsWith('dir-') || node.source.type !== 'file') return false;
   const logical = node.source.path;
-  const physical = toPhysicalPath?.(logical);
-  return [logical, physical].some(path => path !== undefined && containsDirectoryPathMention(text.toLowerCase(), path));
+  const physical = toPhysicalPath(logical);
+  return physical !== logical && containsDirectoryPathMention(text.toLowerCase(), physical);
 }
 
 export function splitIntoSections(

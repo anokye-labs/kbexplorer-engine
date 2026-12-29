@@ -163,6 +163,19 @@ Child.`;
     }));
   });
 
+  it('does not broaden logical directory mentions when path mapping is disabled', async () => {
+    const data = fixture();
+    data.readme = 'The implementation lives in src/engine and is described here.';
+
+    const graph = await load(data);
+
+    expect(graph.edges).not.toContainEqual(expect.objectContaining({
+      from: 'readme',
+      to: 'dir-src/engine',
+      type: 'references',
+    }));
+  });
+
   it('preserves distinct edge types when both targets are mapped to one file', async () => {
     const graph = await load(fixture(app), mappings);
     const multi = graph.nodes.find(node => node.id === 'multi');
