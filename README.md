@@ -2,9 +2,9 @@
 
 The runtime-agnostic engine for kbexplorer: it turns a knowledge-base source
 (a manifest, the GitHub API, or a local directory) into a computed `KBGraph`,
-and provides a small scriptable query API over that graph. Use the dedicated
-`./browser` entry for browser bundles; the root and `./sources` entries also
-expose Node-specific functionality.
+and provides a small scriptable query API over that graph. The root entry is
+portable across Node and browser-like environments. Node-specific adapters
+such as `FileSystemSource` live behind the `./sources` entry.
 
 ## Develop
 
@@ -49,7 +49,7 @@ is fully preserved.
 
 ### Browser loading
 
-Import only the dedicated browser entry when bundling for a browser:
+For GitHub loading, import the dedicated browser entry when bundling for a browser:
 
 ```ts
 import {
@@ -76,8 +76,9 @@ to the source constructor as well for GitHub requests. Do not embed private
 tokens in browser bundles. A twin used by a browser must allow the application's
 origin via CORS.
 
-The browser entry bundles the rich-Markdown browser shims and excludes
-Node-only adapters and plugin path resolution. External provider module
+The root entry also supports browser bundlers that honor the package's
+`browser` export condition. Both browser builds bundle the rich-Markdown
+browser shims and exclude Node-only adapters and plugin path resolution. External provider module
 `importBaseUrl` values must be absolute URLs in browsers (relative filesystem
 paths remain supported by the Node entry); imported modules must be available
 to the browser. SQLite persistence still requires IndexedDB and a reachable

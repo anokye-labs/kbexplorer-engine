@@ -2,7 +2,10 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/browser.ts'],
+  entry: {
+    browser: 'src/browser.ts',
+    'index.browser': 'src/index.ts',
+  },
   format: ['esm', 'cjs'],
   platform: 'browser',
   removeNodeProtocol: false,

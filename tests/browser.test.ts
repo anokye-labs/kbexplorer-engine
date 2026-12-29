@@ -120,4 +120,40 @@ describe('browser entrypoint', () => {
     expect(requests.some(path => path.includes('/git/trees/'))).toBe(true);
     expect(requests.some(path => path.includes('/commits'))).toBe(true);
   }, 60_000);
+
+  it('bundles the full published root API for browsers', async () => {
+    execFileSync(
+      process.platform === 'win32' ? 'cmd.exe' : 'npm',
+      process.platform === 'win32' ? ['/d', '/s', '/c', 'npm run build'] : ['run', 'build'],
+      { stdio: 'pipe' },
+    );
+    const nodeExports = [
+      `import * as engine from '@anokye-labs/kbexplorer-engine'; console.log(JSON.stringify(Object.keys(engine).sort()));`,
+      `console.log(JSON.stringify(Object.keys(require('@anokye-labs/kbexplorer-engine')).sort()));`,
+    ].map((script, i) => JSON.parse(execFileSync(process.execPath, [
+      ...(i === 0 ? ['--input-type=module'] : []), '-e', script,
+    ], { encoding: 'utf8' })) as string[]);
+    for (const contents of [
+      `import * as engine from '@anokye-labs/kbexplorer-engine'; globalThis.engine = engine;`,
+      `globalThis.engine = require('@anokye-labs/kbexplorer-engine');`,
+    ]) {
+      const result = await build({
+        stdin: { contents, resolveDir: process.cwd() },
+        bundle: true,
+        platform: 'browser',
+        format: 'iife',
+        write: false,
+        metafile: true,
+      });
+      expect(Object.keys(result.metafile.inputs).some(path => path.includes('filesystem-source'))).toBe(false);
+      const context = { fetch, URL, TextEncoder, TextDecoder, atob, console, setTimeout, clearTimeout };
+      runInNewContext(result.outputFiles[0]!.text, context);
+      const engine = (context as typeof context & { engine: typeof import('../src/index') }).engine;
+      for (const exports of nodeExports) expect(Object.keys(engine).sort()).toEqual(exports);
+      expect(engine.buildGraph([], [])).toEqual({ nodes: [], edges: [], clusters: [], related: {} });
+      const config = { ...engine.DEFAULT_CONFIG, source: { owner: 'owner', repo: 'repo', branch: 'main', path: 'content' } };
+      const graph = await engine.loadKnowledgeBase(config, { env: { VITE_GH_API_BASE: apiBase } });
+      expect(JSON.stringify(graph)).toContain('"kind":"mermaid"');
+    }
+  }, 60_000);
 });
