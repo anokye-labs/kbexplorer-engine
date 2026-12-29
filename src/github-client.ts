@@ -49,12 +49,9 @@ function resolveApiBase(env?: EngineEnv): string {
 function encodeRepositorySegment(segment: string, label: string): string {
   let decoded = segment;
   for (let i = 0; i <= segment.length; i++) {
-    let next: string;
-    try {
-      next = decodeURIComponent(decoded.replace(/%(?![0-9a-f]{2})/gi, '%25'));
-    } catch {
-      throw new RangeError(`Invalid ${label} path segment`);
-    }
+    // Inspect percent-encoded bytes individually without requiring valid UTF-8.
+    const next = decoded.replace(/%([0-9a-f]{2})/gi, (_match, byte: string) =>
+      String.fromCharCode(parseInt(byte, 16)));
     if (next === decoded) break;
     decoded = next;
   }
