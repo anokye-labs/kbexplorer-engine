@@ -198,6 +198,7 @@ export class AuthoredRichMarkdownProvider implements GraphProvider {
           }
           if (node.sourceFile) node.sourceFile = { ...node.sourceFile, path };
           if (access) node.access = access;
+          else delete node.access;
           idRemap.set(ingested.id, node.id);
           adapted.push(node);
         }

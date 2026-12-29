@@ -215,6 +215,7 @@ export class FileSystemSource implements RepoSource {
     const nodemapRaw = await this.readNodemapRaw();
     let nodemapFiles: Record<string, string> | undefined;
     let nodemapDirs: Record<string, GHTreeItem[]> | undefined;
+    let unavailableNodemapPaths: string[] | undefined;
     if (nodemapRaw !== null) {
       // Nodemap glob expansion uses `files` independent of `includeFileTree` (which only controls
       // whether `RepoData.tree` itself is exposed to the loader).
@@ -229,6 +230,7 @@ export class FileSystemSource implements RepoSource {
       );
       nodemapFiles = collected.nodemapFiles;
       nodemapDirs = collected.nodemapDirs;
+      unavailableNodemapPaths = collected.unavailableNodemapPaths;
     }
 
     const themeFileRaw = await this.resolveThemeFileRaw();
@@ -241,6 +243,7 @@ export class FileSystemSource implements RepoSource {
       nodemapRaw,
       ...(nodemapFiles !== undefined ? { nodemapFiles } : {}),
       ...(nodemapDirs !== undefined ? { nodemapDirs } : {}),
+      ...(unavailableNodemapPaths?.length ? { unavailableNodemapPaths } : {}),
       listFiles,
       issues: [],
       pullRequests: [],

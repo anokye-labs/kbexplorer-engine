@@ -24,10 +24,11 @@ import { resolveGraphStoreOptions } from './store/config';
 import type { EngineEnv } from './env';
 import { buildProviderResultCacheKey } from './store/fingerprint';
 import type { SqliteByteStore } from './store/sqlite-runtime';
-import { isDocumentWithheld, type FileTreeOptions } from './parser';
+import type { FileTreeOptions } from './parser';
 import { planPathMapping, type PathMapping } from './path-mapping';
 import { globToRegex } from './glob';
 import { DEFAULT_TRANSFORMS } from './transforms';
+import { collectWithheldPaths, isWithheldPath, omitWithheldContentModel } from './withheld';
 
 /** Build + register the provider pipeline from a normalized {@link RepoData} bundle. */
 export function registerProviders(
@@ -39,13 +40,19 @@ export function registerProviders(
     toPhysicalPath?: (path: string) => string;
   } = {},
 ): void {
+  const withheld = collectWithheldPaths(data);
+  const authoredContent = Object.fromEntries(
+    Object.entries(data.authoredContent).filter(([path]) => !isWithheldPath(path, withheld)),
+  );
   if (data.tree.length > 0) {
+    const fileTree = data.tree.filter(item =>
+      !isWithheldPath(options.toPhysicalPath?.(item.path) ?? item.path, withheld));
     registry.register(new FilesProvider(
-      data.tree, data.repo, undefined, options.fileTree, options.toPhysicalPath,
+      fileTree, data.repo, undefined, options.fileTree, options.toPhysicalPath,
     ));
   }
 
-  if (Object.keys(data.authoredContent).length > 0 || data.nodemapRaw) {
+  if (Object.keys(authoredContent).length > 0 || data.nodemapRaw) {
     const inventory = data.pathMappingTree ?? data.tree;
     const toLogicalPath = options.toLogicalPath;
     const sourceListFiles = data.listFiles;
@@ -62,7 +69,7 @@ export function registerProviders(
       }
       : sourceListFiles;
     registry.register(new AuthoredProvider(
-      data.authoredContent,
+      authoredContent,
       data.nodemapRaw,
       data.nodemapFiles,
       data.nodemapDirs,
@@ -74,14 +81,15 @@ export function registerProviders(
           .filter(item => item.type === 'blob')
           .map(item => toLogicalPath(item.path)))
         : undefined,
+      withheld,
     ));
   }
 
   // Authored docs opting into rich-Markdown (`display: rich-markdown`) are
   // ingested into rich-md nodes (data.richMarkdown.blocks) by the published
   // provider's pure `./lib`; AuthoredProvider skips these (no double-emit).
-  if (Object.keys(data.authoredContent).length > 0) {
-    registry.register(new AuthoredRichMarkdownProvider(data.authoredContent, options.toLogicalPath));
+  if (Object.keys(authoredContent).length > 0) {
+    registry.register(new AuthoredRichMarkdownProvider(authoredContent, options.toLogicalPath));
   }
 
   const workPRs = data.pullRequests.map(pr => ({
@@ -119,7 +127,7 @@ export function registerProviders(
 
   // Structural nodes carry no access label either, so drop withheld documents here.
   const structuralFiles = Object.fromEntries(
-    Object.entries(data.structuralFiles).filter(([path, raw]) => !isDocumentWithheld(path, raw)),
+    Object.entries(data.structuralFiles).filter(([path]) => !isWithheldPath(path, withheld)),
   );
   if (Object.keys(structuralFiles).length > 0) {
     registry.register(new StructuralProvider(
@@ -127,7 +135,7 @@ export function registerProviders(
     ));
   }
 
-  registry.register(new ContentModelProvider(data.contentModel));
+  registry.register(new ContentModelProvider(omitWithheldContentModel(data.contentModel, withheld)));
 }
 
 /**
@@ -253,7 +261,7 @@ async function loadFromSource(
   const mapping = planPathMapping(options?.pathMappings, data.pathMappingTree ?? data.tree);
   const transforms = mapping ? [...DEFAULT_TRANSFORMS, mapping.transform] : DEFAULT_TRANSFORMS;
   const transformContext = {
-    readme: data.readme,
+    readme: isWithheldPath('README.md', collectWithheldPaths(data)) ? null : data.readme,
     ...(mapping ? { toPhysicalPath: mapping.toPhysical } : {}),
   };
 

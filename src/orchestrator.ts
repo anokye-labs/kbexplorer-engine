@@ -6,6 +6,7 @@ import type { KBNode, KBGraph, KBConfig } from '@anokye-labs/kbexplorer-core';
 import type { ProviderRegistry } from './providers';
 import { extractClusters } from './parser';
 import { buildGraph } from './graph';
+import { filterAccessWithheld } from './access';
 import {
   applyTransforms,
   DEFAULT_TRANSFORMS,
@@ -42,8 +43,9 @@ export async function orchestrate(
   config: KBConfig,
 ): Promise<KBGraph> {
   const allNodes = await collectProviderNodes(registry, config);
-  const clusters = extractClusters(allNodes, config);
-  return buildGraph(allNodes, clusters);
+  const visibleNodes = filterAccessWithheld(allNodes);
+  const clusters = extractClusters(visibleNodes, config);
+  return buildGraph(visibleNodes, clusters);
 }
 
 /**
@@ -61,6 +63,7 @@ export async function orchestrateWithTransforms(
 ): Promise<KBGraph> {
   const allNodes = await collectProviderNodes(registry, config);
   const transformed = applyTransforms(allNodes, ctx, transforms);
-  const clusters = extractClusters(transformed, config);
-  return buildGraph(transformed, clusters);
+  const visibleNodes = filterAccessWithheld(transformed);
+  const clusters = extractClusters(visibleNodes, config);
+  return buildGraph(visibleNodes, clusters);
 }

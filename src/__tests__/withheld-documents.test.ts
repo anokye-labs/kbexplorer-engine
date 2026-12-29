@@ -32,6 +32,8 @@ describe('graph: display does not change whether a document is withheld', () => 
     ['access: private\n', true],
     ['access: top-secret\n', true],
     ['access: [restricted]\n', true],
+    ['access: &a {classification: top-secret, self: *a}\n', true],
+    ['access: &none null\n', false],
     // The rich-Markdown package loses keys after an unindented list; the label
     // must still be found.
     ['tags:\n- x\n- y\naccess: confidential\n', true],

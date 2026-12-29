@@ -142,7 +142,7 @@ export function readDocumentAccessLabel(path: string, raw: string): KBAccessLabe
   const { data } = parseFrontmatter(`${raw.replace(/^\uFEFF/, '')}\n`);
   if (isLabelUnrecognized(data.access)) {
     console.warn(
-      `[kbexplorer] ${path}: access label ${JSON.stringify(data.access)} is not recognized, ` +
+      `[kbexplorer] ${path}: access label is not recognized, ` +
       'so this file is withheld. Use public, internal, confidential or restricted.',
     );
   }

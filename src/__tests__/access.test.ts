@@ -10,7 +10,10 @@ import { describe, it, expect, vi } from 'vitest';
 import { isAccessWithheld, filterAccessWithheld, parseAccessLabel, readAccessLabel } from '../access';
 import { buildGraph } from '../graph';
 import { parseMarkdownFile } from '../parser';
+import { orchestrate, orchestrateWithTransforms } from '../orchestrator';
+import { ProviderRegistry, type GraphProvider, type ProviderResult } from '../providers';
 import type { KBAccessLabel, KBNode } from '@anokye-labs/kbexplorer-core';
+import type { KBConfig } from '@anokye-labs/kbexplorer-core';
 
 function makeNode(id: string, overrides: Partial<KBNode> = {}): KBNode {
   return {
@@ -102,6 +105,47 @@ describe('filterAccessWithheld', () => {
   });
 });
 
+describe('cluster extraction — access render-gate', () => {
+  class RestrictedClusterProvider implements GraphProvider {
+    id = 'restricted-cluster';
+    name = 'Restricted cluster';
+    dependencies: string[] = [];
+
+    async resolve(): Promise<ProviderResult> {
+      return {
+        nodes: [
+          makeNode('secret', {
+            cluster: 'secret-project',
+            access: { classification: 'restricted' },
+          }),
+          makeNode('open', { cluster: 'open-project' }),
+        ],
+        edges: [],
+      };
+    }
+  }
+
+  function registry(): ProviderRegistry {
+    const result = new ProviderRegistry();
+    result.register(new RestrictedClusterProvider());
+    return result;
+  }
+
+  const config = { clusters: {} } as unknown as KBConfig;
+
+  it('excludes withheld clusters from direct orchestration', async () => {
+    const graph = await orchestrate(registry(), config);
+    expect(graph.nodes.map(n => n.id)).toEqual(['open']);
+    expect(graph.clusters.map(c => c.id)).not.toContain('secret-project');
+  });
+
+  it('excludes withheld clusters from transformed orchestration', async () => {
+    const graph = await orchestrateWithTransforms(registry(), config, { readme: null });
+    expect(graph.nodes.map(n => n.id)).toEqual(['open']);
+    expect(graph.clusters.map(c => c.id)).not.toContain('secret-project');
+  });
+});
+
 describe('authored frontmatter → access label (end to end)', () => {
   it('parses a frontmatter access label onto the node and the gate withholds it', () => {
     const raw = [
@@ -143,10 +187,24 @@ describe('readAccessLabel — fails closed', () => {
       expect(readAccessLabel(value)).toEqual({ classification: 'unknown' });
     },
   );
+
+  it('reads a cyclic object as unknown without recursing forever', () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(readAccessLabel(cyclic)).toEqual({ classification: 'unknown' });
+  });
 });
 
 describe('document access labels', () => {
   const doc = (access: string) => `---\nid: d\ntitle: D\ncluster: docs\naccess: ${access}\n---\nBody.\n`;
+
+  it('withholds a valid cyclic YAML access label without serializing it', () => {
+    const node = parseMarkdownFile(
+      'content/cycle.md',
+      '---\nid: cycle\ntitle: Cycle\ncluster: docs\naccess: &a {classification: top-secret, self: *a}\n---\nBody.\n',
+    );
+    expect(isAccessWithheld(node)).toBe(true);
+  });
 
   it('warns with the file name when a label is not recognized', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
