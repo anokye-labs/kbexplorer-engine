@@ -44,7 +44,8 @@ import {
   urnLocalId,
 } from './schema-reader';
 import { assignIdentity } from '../identity';
-import { isDocumentWithheld } from '../parser';
+import { readDocumentAccessLabel } from '../parser';
+import { isLabelWithheld } from '../access';
 
 /** Provider id under which content-model nodes are emitted. */
 export const CONTENT_MODEL_PROVIDER = 'content-model';
@@ -159,7 +160,7 @@ function companionBody(
   if (!ext) return undefined;
   const companion = entityPath.replace(YAML_RE, ext);
   const body = companion !== entityPath ? source.files[companion] : undefined;
-  if (body === undefined || isDocumentWithheld(`${source.root}/${companion}`, body)) return undefined;
+  if (body === undefined || isLabelWithheld(readDocumentAccessLabel(joinPath(source.root, companion), body))) return undefined;
   return body;
 }
 

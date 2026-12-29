@@ -9,9 +9,9 @@ export default defineConfig({
       include: ['src/**/*.ts'],
       exclude: ['src/**/__tests__/**'],
       thresholds: {
-        statements: 90.8,
-        branches: 80.8,
-        functions: 89.5,
+        statements: 90.9,
+        branches: 81.0,
+        functions: 89.6,
         lines: 92.9,
         'src/safe-markdown.ts': {
           statements: 100,

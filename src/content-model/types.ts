@@ -56,7 +56,9 @@ export interface KindConvention {
    * through (the default), which keeps the field→data mapping reversible.
    */
   passthrough?: string[] | undefined;
-  /** Sibling-file extension whose content is merged as the node body (e.g. `.md`). */
+  /** Sibling-file extension whose content is merged as the node body (e.g. `.md`).
+   * Frontmatter access labels apply regardless of the configured extension.
+   */
   companionExt?: string | undefined;
 }
 

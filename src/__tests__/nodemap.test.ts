@@ -135,6 +135,44 @@ describe('loadNodeMap — merge files', () => {
     expect(nodes[0]!.rawContent).toContain('b.ts');
   });
 
+  it('does not expose restricted merged files with non-Markdown extensions', async () => {
+    const yml = yamlNodes(`  - id: private
+    files:
+      - docs/secret.txt`);
+    const nodes = await loadNodeMap(
+      yml,
+      async () => '---\naccess: restricted\n---\nPRIVATE-MERGED-SECRET',
+    );
+
+    expect(nodes).toEqual([]);
+  });
+
+  it('omits restricted files while retaining public files in a merge', async () => {
+    const yml = yamlNodes(`  - id: docs
+    files:
+      - docs/secret.txt
+      - docs/public.yaml`);
+    const nodes = await loadNodeMap(yml, async path => path.endsWith('secret.txt')
+      ? '---\naccess: restricted\n---\nPRIVATE-MERGED-SECRET'
+      : '# Public content');
+
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]!.rawContent).toContain('Public content');
+    expect(nodes[0]!.rawContent).not.toContain('PRIVATE-MERGED-SECRET');
+  });
+
+  it('keeps non-merged source files outside Markdown access filtering', async () => {
+    const yml = yamlNodes(`  - id: source
+    file: src/config.txt`);
+    const nodes = await loadNodeMap(
+      yml,
+      async () => '---\naccess: restricted\n---\nsource content',
+    );
+
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]!.rawContent).toContain('source content');
+  });
+
   it('returns empty when all merge files are missing', async () => {
     const yml = yamlNodes(`  - id: gone
     files:

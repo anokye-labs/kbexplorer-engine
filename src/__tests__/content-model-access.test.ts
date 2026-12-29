@@ -7,6 +7,31 @@ import { ManifestSource } from '../sources/manifest-source';
 import type { RepoData, RepoSource } from '../sources/repo-data';
 
 describe('content-model companion access', () => {
+  it('omits a configured non-Markdown companion even when an earlier inventory contains it', async () => {
+    const model = loadFixtureSource();
+    const companion = 'squads/game-assist.txt';
+    const path = `nested/model/${companion}`;
+    const secret = 'RESTRICTED-TEXT-COMPANION';
+    const raw = `---\naccess: restricted\n---\n${secret}`;
+    model.files['schema/conventions.yaml'] = model.files['schema/conventions.yaml']!.replace(
+      'companionExt: .md', 'companionExt: .txt',
+    );
+    model.files[companion] = raw;
+    model.files['misc/notes.txt'] = '---\naccess: restricted\n---\nUnrelated text';
+    const data: RepoData = {
+      repo: 'test/repo', tree: [{ path, type: 'blob' }], authoredContent: {},
+      nodemapRaw: null, structuralFiles: { [path]: raw }, structuredNodeMapRaw: null,
+      readme: null, contentModel: { root: 'nested/model', files: model.files },
+      listFiles: async () => [], issues: [], pullRequests: [], commits: [], branches: [],
+      repoMetadata: null, releases: [],
+    };
+    const manifest = await buildManifest({ getRepoData: async () => data } as RepoSource);
+    expect(manifest.contentModel?.files[companion]).toBeUndefined();
+    expect(manifest.contentModel?.files['squads/game-assist.yaml']).toBeDefined();
+    expect(manifest.contentModel?.files['misc/notes.txt']).toContain('Unrelated text');
+    expect(JSON.stringify(manifest)).not.toContain(secret);
+  });
+
   it.each([true, false])('omits a withheld companion with nodemap copy: %s', async (hasNodemapCopy) => {
     const model = loadFixtureSource();
     const companion = 'squads/game-assist.md';

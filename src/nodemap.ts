@@ -9,7 +9,8 @@
 import { renderSafeMarkdown } from './safe-markdown';
 import yaml from 'yaml';
 import type { KBNode, DisplayMode, NodeSource, Connection } from '@anokye-labs/kbexplorer-core';
-import { isDocumentWithheld, isMarkdownDocument, splitIntoSections } from './parser';
+import { isDocumentWithheld, isMarkdownDocument, readDocumentAccessLabel, splitIntoSections } from './parser';
+import { isLabelWithheld } from './access';
 import type { GHTreeItem } from './github-types';
 import { normalizeRepoPath } from './withheld';
 import { mapBounded } from './sources/inspect-markdown';
@@ -196,7 +197,7 @@ async function processSingleFile(
 /** Mode 3: merge multiple files into one node. */
 async function processMerge(
   entry: NodeMapEntry,
-  readFile: (path: string) => Promise<string | null>,
+  readFile: (path: string, markdownMerged?: boolean) => Promise<string | null>,
   displayPath: (path: string) => string = path => path,
   toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
@@ -205,7 +206,7 @@ async function processMerge(
   const includedFiles: string[] = [];
 
   for (const filePath of files) {
-    const content = await readFile(filePath);
+    const content = await readFile(filePath, true);
     if (content === null) continue;
     const name = displayPath(filePath).split('/').pop() ?? filePath;
     parts.push(`## ${name}\n\n${content}`);
@@ -532,9 +533,14 @@ export async function loadNodeMap(
   if (!map?.nodes?.length) return [];
 
   // Nodemap nodes carry no access label, so a withheld file is read as missing.
-  const readVisible = async (path: string): Promise<string | null> => {
+  const readVisible = async (path: string, markdownMerged = false): Promise<string | null> => {
     const content = await readFile(path);
-    return content !== null && isDocumentWithheld(path, content) ? null : content;
+    if (content === null) return null;
+    return (markdownMerged
+      ? isLabelWithheld(readDocumentAccessLabel(path, content))
+      : isDocumentWithheld(path, content))
+      ? null
+      : content;
   };
 
   const allNodes: KBNode[] = [];

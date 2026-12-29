@@ -1,6 +1,7 @@
 import { isLabelWithheld } from './access';
-import { isDocumentWithheld, readDocumentAccessLabel } from './parser';
+import { isMarkdownDocument, readDocumentAccessLabel } from './parser';
 import type { ContentModelSource } from './content-model';
+import { readContentModelConventions } from './content-model/schema-reader';
 
 /** Normalize equivalent repository-relative POSIX spellings without resolving above the root. */
 export function normalizeRepoPath(path: string): string {
@@ -35,11 +36,12 @@ export function collectWithheldPaths(data: {
   const addWithheldFiles = (
     files: Record<string, string> | undefined,
     prefix = '',
-    isWithheldDocument = isDocumentWithheld,
+    isMarkdownInput = isMarkdownDocument,
   ) => {
     if (!files || typeof files !== 'object' || Array.isArray(files)) return;
     for (const [path, raw] of Object.entries(files)) {
       const fullPath = normalizeRepoPath(prefix ? `${prefix}/${path}` : path);
+      if (!isMarkdownInput(fullPath)) continue;
       let pathContent = inspectedContent.get(fullPath);
       if (!pathContent) {
         pathContent = new Set();
@@ -47,22 +49,33 @@ export function collectWithheldPaths(data: {
       }
       if (pathContent.has(raw)) continue;
       pathContent.add(raw);
-      if (isWithheldDocument(fullPath, raw)) withheld.add(fullPath);
+      if (isLabelWithheld(readDocumentAccessLabel(fullPath, raw))) withheld.add(fullPath);
     }
   };
 
   // AuthoredProvider parses every authoredContent entry as Markdown, regardless
   // of its extension, so its access labels must also be inventoried unconditionally.
-  addWithheldFiles(data.authoredContent, '', (path, raw) =>
-    isLabelWithheld(readDocumentAccessLabel(path, raw)));
-  addWithheldFiles(data.nodemapFiles ?? {});
+  addWithheldFiles(data.authoredContent, '', () => true);
+  addWithheldFiles(data.nodemapFiles ?? {}, '', () => true);
   addWithheldFiles(data.structuralFiles);
   if (data.readme !== null) addWithheldFiles({ 'README.md': data.readme });
   if (data.themeFilePath && typeof data.themeFileRaw === 'string') {
     addWithheldFiles({ [data.themeFilePath]: data.themeFileRaw });
   }
-  if (data.contentModel && typeof data.contentModel.root === 'string') {
-    addWithheldFiles(data.contentModel.files, data.contentModel.root);
+  if (data.contentModel && typeof data.contentModel.root === 'string' &&
+      data.contentModel.files && typeof data.contentModel.files === 'object' &&
+      !Array.isArray(data.contentModel.files)) {
+    const source = data.contentModel;
+    const companionPaths = new Set<string>();
+    for (const { companionExt } of Object.values(readContentModelConventions(source).kinds)) {
+      if (!companionExt) continue;
+      for (const path of Object.keys(source.files)) {
+        const companion = path.replace(/\.ya?ml$/i, companionExt);
+        if (companion !== path) companionPaths.add(normalizeRepoPath(`${source.root}/${companion}`));
+      }
+    }
+    addWithheldFiles(source.files, source.root, path =>
+      isMarkdownDocument(path) || companionPaths.has(path));
   }
   return withheld;
 }

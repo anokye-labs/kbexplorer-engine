@@ -36,6 +36,17 @@ function sourceWithAuthoredEntry(path: string, raw: string): RepoSource {
 }
 
 describe('withheld authored-content inventory', () => {
+  it('protects access labels in nodemap-merged entries without Markdown extensions', async () => {
+    const source = sourceWithAuthoredEntry('content/open.md', '# Public');
+    const data = await source.getRepoData();
+    data.nodemapRaw = 'nodes:\n  - id: merged\n    files: [docs/secret.txt]';
+    data.nodemapFiles = { 'docs/secret.txt': secret };
+    data.tree = [{ path: 'docs/secret.txt', type: 'blob' }];
+    const manifest = await buildManifest(source, { generatedAt: 'fixed' });
+    expect(manifest.nodemapFiles?.['docs/secret.txt']).toBeUndefined();
+    expect(JSON.stringify(manifest)).not.toContain('AUTHORED-TEXT-FROM-ARBITRARY-EXTENSION');
+  });
+
   it('protects access labels in authored entries regardless of filename extension', async () => {
     const manifest = await buildManifest(
       sourceWithAuthoredEntry('content/secret.txt', secret),
