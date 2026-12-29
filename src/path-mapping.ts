@@ -56,20 +56,22 @@ export function toLogicalPath(path: string, mappings: PathMapping[]): string {
   return translator(mappings.map(m => [m.from, m.to]))(path);
 }
 
-/** Order the logical tree the way the physical source was ordered. */
-function sortLike(original: GHTreeItem[], mapped: GHTreeItem[]): GHTreeItem[] {
-  const codeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  // Git (and so the GitHub API) orders a directory as if its name ended in "/".
-  const git = (a: GHTreeItem, b: GHTreeItem) =>
-    codeUnit(a.type === 'tree' ? `${a.path}/` : a.path, b.type === 'tree' ? `${b.path}/` : b.path);
-  const orders = [git, (a: GHTreeItem, b: GHTreeItem) => codeUnit(a.path, b.path)];
-  const used = orders.find(order => original.every((item, i) => i === 0 || order(original[i - 1]!, item) <= 0));
-  return mapped.sort(used ?? ((a, b) => a.path.localeCompare(b.path)));
+function parentPath(path: string): string | undefined {
+  const slash = path.lastIndexOf('/');
+  return slash < 0 ? undefined : path.slice(0, slash);
 }
 
-function translateTarget(target: string, toLogical: Translate, fileTreeIds: Set<string>) {
+function translateTarget(
+  target: string,
+  toLogical: Translate,
+  fileTreeIds: Set<string>,
+  explicitNodeIds: Set<string>,
+) {
   const prefix = /^(?:file|dir)-/.exec(target)?.[0] ?? '';
   if (!prefix) return { physical: target, logical: target, to: target, rewritten: false };
+  if (explicitNodeIds.has(target) && !fileTreeIds.has(target)) {
+    return { physical: target.slice(prefix.length), logical: target.slice(prefix.length), to: target, rewritten: false };
+  }
   const physical = target.slice(prefix.length);
   const logical = toLogical(physical);
   const to = `${prefix}${logical}`;
@@ -81,25 +83,27 @@ function canonicalConnections(
   connections: Connection[],
   toLogical: Translate,
   fileTreeIds: Set<string>,
+  explicitNodeIds: Set<string>,
 ): Connection[] {
   const seen = new Map<string, boolean>();
   const result: Connection[] = [];
   for (const connection of connections) {
-    const { physical, logical, to, rewritten } = translateTarget(connection.to, toLogical, fileTreeIds);
+    const { physical, logical, to, rewritten } =
+      translateTarget(connection.to, toLogical, fileTreeIds, explicitNodeIds);
     // Two spellings of one target collapse into one edge, as they did before the move.
     const key = `${to}\u0000${connection.type ?? 'references'}\u0000${connection.relation ?? ''}`;
     const earlier = seen.get(key);
     if (earlier !== undefined && (earlier || rewritten) && connection.source !== 'frontmatter') continue;
     seen.set(key, rewritten || earlier === true);
-    result.push(rewritten
-      ? {
-          ...connection,
-          to,
-          description: connection.description === `References ${physical}`
-            ? `References ${logical}`
-            : connection.description,
-        }
-      : connection);
+    if (!rewritten) {
+      result.push(connection);
+      continue;
+    }
+    const mappedConnection = { ...connection, to };
+    if (connection.description === `References ${physical}`) {
+      mappedConnection.description = `References ${logical}`;
+    }
+    result.push(mappedConnection);
   }
   return result;
 }
@@ -122,34 +126,44 @@ export function planPathMapping(
   if (!mappings?.length) return undefined;
   assertMappings(mappings);
   const toLogical = translator(mappings.map(m => [m.from, m.to]));
-  const reverse = translator(mappings.map(m => [m.to, m.from]));
 
   const physicalFiles = new Map<string, string>();
-  const physicalFilePaths = new Set<string>();
-  const physicalDirs = new Set<string>();
   const logicalDirs = new Set<string>();
+  const physicalDirByLogical = new Map<string, string>();
+  const addDirectoryAlias = (logicalPath: string | undefined, physicalPath: string | undefined) => {
+    if (!logicalPath || !physicalPath) return;
+    const existing = physicalDirByLogical.get(logicalPath);
+    if (existing !== undefined && existing !== physicalPath) {
+      throw new Error(
+        `pathMappings collision: logical directory "${logicalPath}" has multiple physical source directories`,
+      );
+    }
+    physicalDirByLogical.set(logicalPath, physicalPath);
+  };
   for (const item of tree) {
     const logical = toLogical(item.path);
     if (item.type === 'blob') {
-      physicalFilePaths.add(item.path);
       const other = physicalFiles.get(logical);
       if (other !== undefined && other !== item.path) {
         throw new Error(`pathMappings collision: "${other}" and "${item.path}" both map to "${logical}"`);
       }
       physicalFiles.set(logical, item.path);
     }
-    if (item.type === 'tree') {
-      physicalDirs.add(item.path);
-      logicalDirs.add(logical);
-    }
+    if (item.type === 'tree') logicalDirs.add(logical);
     const parts = item.path.split('/');
     for (let i = 1; i < parts.length; i++) {
-      physicalDirs.add(parts.slice(0, i).join('/'));
       logicalDirs.add(toLogical(parts.slice(0, i).join('/')));
     }
     const logicalParts = logical.split('/');
     for (let i = 1; i < logicalParts.length; i++) {
       logicalDirs.add(logicalParts.slice(0, i).join('/'));
+    }
+    let physicalDirectory = item.type === 'tree' ? item.path : parentPath(item.path);
+    let logicalDirectory = item.type === 'tree' ? logical : parentPath(logical);
+    while (physicalDirectory && logicalDirectory) {
+      addDirectoryAlias(logicalDirectory, physicalDirectory);
+      physicalDirectory = parentPath(physicalDirectory);
+      logicalDirectory = parentPath(logicalDirectory);
     }
   }
   for (const logical of physicalFiles.keys()) {
@@ -168,12 +182,11 @@ export function planPathMapping(
   const physicalPath = (logical: string): string => {
     const file = physicalFiles.get(logical);
     if (file !== undefined) return file;
-    const moved = reverse(logical);
-    return physicalDirs.has(moved) ? moved : logical;
+    return physicalDirByLogical.get(logical) ?? logical;
   };
 
   return {
-    tree: sortLike(tree, tree.map(item => ({ ...item, path: toLogical(item.path) }))),
+    tree: tree.map(item => ({ ...item, path: toLogical(item.path) })),
     toLogical,
     toPhysical: physicalPath,
     transform: {
@@ -182,9 +195,19 @@ export function planPathMapping(
         const fileTreeIds = new Set(
           nodes.filter(node => node.provider === 'files').map(node => node.id),
         );
+        const explicitNodeIds = new Set(
+          nodes.filter(node => node.provider !== 'files').map(node => node.id),
+        );
         for (const node of nodes) {
-          node.connections = canonicalConnections(node.connections, toLogical, fileTreeIds);
-          if (node.parent) node.parent = translateTarget(node.parent, toLogical, fileTreeIds).to;
+          node.connections = canonicalConnections(
+            node.connections,
+            toLogical,
+            fileTreeIds,
+            explicitNodeIds,
+          );
+          if (node.parent) {
+            node.parent = translateTarget(node.parent, toLogical, fileTreeIds, explicitNodeIds).to;
+          }
           if (node.identity?.startsWith('urn:file:')) {
             const sourcePath = node.source.type === 'file'
               ? node.source.path
@@ -196,14 +219,10 @@ export function planPathMapping(
               if (
                 logical !== sourcePath
                 && node.identity === `urn:file:${sourcePath}`
-                && (physicalFilePaths.has(sourcePath) || physicalDirs.has(sourcePath))
               ) {
                 node.identity = `urn:file:${logical}`;
               }
             }
-          }
-          if (node.provider === 'files' && node.source.type === 'file') {
-            node.source = { ...node.source, path: physicalPath(node.source.path) };
           }
         }
         return nodes;

@@ -45,7 +45,7 @@ export class AuthoredProvider implements GraphProvider {
       // twice (this provider keeps the plain prose / `urn:content:` path).
       if (isRichAuthoredMarkdown(raw)) continue;
       try {
-        const node = parseMarkdownFile(path, raw);
+        const node = parseMarkdownFile(path, raw, this.displayPath);
         node.provider = 'authored';
         // parseMarkdownFile already sets identity via assignIdentity,
         // but ensure the urn:content: prefix is present
@@ -72,6 +72,7 @@ export class AuthoredProvider implements GraphProvider {
         readFile,
         this.listFiles,
         listDirectory,
+        this.displayPath,
         this.displayPath,
       );
 

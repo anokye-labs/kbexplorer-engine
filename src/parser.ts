@@ -167,11 +167,16 @@ function urlTokenEnd(content: string, start: number, afterPrefix: number): numbe
   return end;
 }
 
-export function parseMarkdownFile(path: string, raw: string): KBNode {
+export function parseMarkdownFile(
+  path: string,
+  raw: string,
+  toLogicalPath?: (path: string) => string,
+): KBNode {
   const { data, content } = parseFrontmatter(raw);
   const fm = data as Partial<AuthoredFrontmatter>;
 
-  const id = fm.id ?? path.replace(/\.md$/, '').replace(/.*\//, '');
+  const logicalPath = toLogicalPath?.(path) ?? path;
+  const id = fm.id ?? logicalPath.replace(/\.md$/, '').replace(/.*\//, '');
   const html = renderSafeMarkdown(content);
 
   // Start with sanitized frontmatter connections.
@@ -182,12 +187,13 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
   for (const m of content.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
     const rawTarget = m[2]!.trim();
     if (/^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(rawTarget) || rawTarget.startsWith('#') || rawTarget.startsWith('/')) continue;
-    const target = resolveParentRelativePath(path, rawTarget);
+    const target = resolveParentRelativePath(logicalPath, rawTarget);
     if (!target) continue;
-    if (target.match(/\.(png|jpg|jpeg|gif|svg|webp)$/i)) continue;
-    if (connectedTo.has(target)) continue;
-    connections.push({ to: target, type: 'references', description: m[1]!, source: 'inline' });
-    connectedTo.add(target);
+    const logicalTarget = toLogicalPath?.(target) ?? target;
+    if (logicalTarget.match(/\.(png|jpg|jpeg|gif|svg|webp)$/i)) continue;
+    if (connectedTo.has(logicalTarget)) continue;
+    connections.push({ to: logicalTarget, type: 'references', description: m[1]!, source: 'inline' });
+    connectedTo.add(logicalTarget);
   }
 
   // Extract file path references: src/path/file.ts, scripts/file.js, etc.
@@ -200,8 +206,9 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
     const candidate = m[0].startsWith('./') ? m[0].slice(2) : m[0].replace(/^\//, '');
     let end = candidate.length;
     while (candidate[end - 1] === '.') end--;
-    const filePath = resolveParentRelativePath(path, candidate.slice(0, end));
-    if (!filePath) continue;
+    const resolvedPath = resolveParentRelativePath(logicalPath, candidate.slice(0, end));
+    if (!resolvedPath) continue;
+    const filePath = toLogicalPath?.(resolvedPath) ?? resolvedPath;
     const parts = filePath.split('/');
     if (!parts.slice(0, -1).some(part => ['src', 'scripts', 'content', 'public'].includes(part))) continue;
     if (!/\.[\p{L}\p{N}_]+$/u.test(parts[parts.length - 1]!)) continue;
@@ -212,7 +219,7 @@ export function parseMarkdownFile(path: string, raw: string): KBNode {
   }
 
   // Implicit link back to source file
-  const sourceFileId = `file-${path}`;
+  const sourceFileId = `file-${logicalPath}`;
   if (!connectedTo.has(sourceFileId)) {
     connections.push({ to: sourceFileId, type: 'derived_from', description: 'Derived from', source: 'inferred' });
   }
@@ -452,7 +459,7 @@ export function directoryPathMentioned(
   toPhysicalPath?: (path: string) => string,
 ): boolean {
   if (!toPhysicalPath || !node.id.startsWith('dir-') || node.source.type !== 'file') return false;
-  const logical = node.source.path;
+  const logical = node.id.slice('dir-'.length);
   const physical = toPhysicalPath(logical);
   return physical !== logical && containsDirectoryPathMention(text.toLowerCase(), physical);
 }

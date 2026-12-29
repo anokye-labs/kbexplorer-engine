@@ -32,10 +32,16 @@ import { DEFAULT_TRANSFORMS } from './transforms';
 export function registerProviders(
   registry: ProviderRegistry,
   data: RepoData,
-  options: { fileTree?: FileTreeOptions; toLogicalPath?: (path: string) => string } = {},
+  options: {
+    fileTree?: FileTreeOptions;
+    toLogicalPath?: (path: string) => string;
+    toPhysicalPath?: (path: string) => string;
+  } = {},
 ): void {
   if (data.tree.length > 0) {
-    registry.register(new FilesProvider(data.tree, data.repo, undefined, options.fileTree));
+    registry.register(new FilesProvider(
+      data.tree, data.repo, undefined, options.fileTree, options.toPhysicalPath,
+    ));
   }
 
   if (Object.keys(data.authoredContent).length > 0 || data.nodemapRaw) {
@@ -213,7 +219,10 @@ async function loadFromSource(
   env?: EngineEnv,
   options?: PositionalOptions,
 ): Promise<{ graph: KBGraph; config: KBConfig }> {
-  const data = await source.getRepoData();
+  if (options?.pathMappings) planPathMapping(options.pathMappings, []);
+  const data = await source.getRepoData(
+    options?.pathMappings ? { pathMappings: options.pathMappings } : undefined,
+  );
 
   const mapping = planPathMapping(options?.pathMappings, data.tree);
   const transforms = mapping ? [...DEFAULT_TRANSFORMS, mapping.transform] : DEFAULT_TRANSFORMS;
@@ -229,6 +238,7 @@ async function loadFromSource(
     {
       ...(options?.fileTree ? { fileTree: options.fileTree } : {}),
       ...(mapping ? { toLogicalPath: mapping.toLogical } : {}),
+      ...(mapping ? { toPhysicalPath: mapping.toPhysical } : {}),
     },
   );
 

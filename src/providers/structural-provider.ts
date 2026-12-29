@@ -347,12 +347,13 @@ function buildGenericConfigNode(
   content: string,
   map: StructuredNodeMap,
   repoNodeId: string,
+  physicalPath: string = path,
 ): KBNode | null {
   // Try the declarative map + heuristic structured mapper first.
   const mapped = applyStructuredNodeMap({ path, content }, map, {
     id: `gh-config-${slugify(path)}`,
     cluster: STRUCTURAL_CLUSTER,
-  });
+  }, physicalPath === path ? [] : [physicalPath]);
   if (mapped) {
     mapped.provider = 'structural';
     mapped.derived = true;
@@ -392,6 +393,7 @@ export function buildStructuralFileNode(
   content: string,
   map: StructuredNodeMap,
   repoNodeId: string = REPO_NODE_ID,
+  physicalPath: string = path,
 ): KBNode | null {
   if (typeof content !== 'string') return null;
   if (isWorkflow(path)) return buildWorkflowNode(path, content, repoNodeId);
@@ -409,7 +411,7 @@ export function buildStructuralFileNode(
   if (isPrTemplate(path)) {
     return buildMarkdownTemplateNode(path, content, 'pr-template', 'CreativeWork', 'BranchRequest', repoNodeId);
   }
-  return buildGenericConfigNode(path, content, map, repoNodeId);
+  return buildGenericConfigNode(path, content, map, repoNodeId, physicalPath);
 }
 
 // ── Provider ───────────────────────────────────────────────
@@ -445,7 +447,7 @@ export class StructuralProvider implements GraphProvider {
     const seen = new Set<string>();
     const located = entries.map(([path, content]) => ({ path, logical: this.toLogical(path), content }));
     for (const { path, logical, content } of located.sort((a, b) => a.logical.localeCompare(b.logical))) {
-      const node = buildStructuralFileNode(logical, content, map, this.repoNodeId);
+      const node = buildStructuralFileNode(logical, content, map, this.repoNodeId, path);
       if (!node) continue;
       // Id and identity follow the logical path; the source stays physical.
       if (logical !== path) {

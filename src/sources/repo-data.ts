@@ -16,6 +16,13 @@
 import type { Source } from '@anokye-labs/kbexplorer-core';
 import type { GHIssue, GHTreeItem, GHCommit, GHRelease } from '../github-types';
 import type { ContentModelSource } from '../content-model';
+import type { PathMapping } from '../path-mapping';
+
+/** Optional acquisition context for source adapters. */
+export interface RepoSourceOptions {
+  /** Physical → logical prefixes needed when discovering path-sensitive files. */
+  pathMappings?: PathMapping[];
+}
 
 /** Pull request shape consumed by the work + person providers (superset). */
 export interface RepoPullRequest {
@@ -87,5 +94,5 @@ export interface RepoData {
  */
 export interface RepoSource extends Source {
   /** Produce the normalized data bundle the provider pipeline consumes. */
-  getRepoData(): Promise<RepoData>;
+  getRepoData(options?: RepoSourceOptions): Promise<RepoData>;
 }

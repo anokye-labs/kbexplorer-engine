@@ -152,13 +152,14 @@ function buildFileNode(
 async function processSingleFile(
   entry: NodeMapEntry,
   readFile: (path: string) => Promise<string | null>,
+  displayPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
   const filePath = entry.file!;
   const content = await readFile(filePath);
   if (content === null) return [];
 
   const id = entry.id;
-  const title = entry.title ?? basename(filePath);
+  const title = entry.title ?? basename(displayPath(filePath));
 
   if (entry.split === 'headings') {
     const isMd = isMarkdown(filePath);
@@ -231,6 +232,7 @@ async function processGlob(
   entry: NodeMapEntry,
   readFile: (path: string) => Promise<string | null>,
   listFiles?: (pattern: string) => Promise<string[]>,
+  displayPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
   if (!listFiles) return [];
 
@@ -245,7 +247,7 @@ async function processGlob(
     const content = await readFile(filePath);
     if (content === null) continue;
 
-    const fileBase = basename(filePath);
+    const fileBase = basename(displayPath(filePath));
     const nodeId = `${entry.id}-${fileBase}`;
 
     let title: string;
@@ -381,6 +383,7 @@ function deriveConnections(
   allNodes: KBNode[],
   entries: NodeMapEntry[],
   entryNodeIds: Map<string, string[]>,
+  toLogicalPath: (path: string) => string = path => path,
 ): void {
   const pathToId = new Map<string, string>();
   const nodeById = new Map<string, KBNode>();
@@ -388,10 +391,12 @@ function deriveConnections(
     nodeById.set(node.id, node);
     const p = getNodePath(node);
     if (p) {
-      // Prefer authored nodes over file nodes for the same path
-      const existing = pathToId.get(p);
-      if (!existing || node.source.type === 'authored') {
-        pathToId.set(p, node.id);
+      for (const alias of new Set([p, toLogicalPath(p)])) {
+        // Prefer authored nodes over file nodes for the same path.
+        const existing = pathToId.get(alias);
+        if (!existing || node.source.type === 'authored') {
+          pathToId.set(alias, node.id);
+        }
       }
     }
   }
@@ -493,6 +498,8 @@ export async function loadNodeMap(
   ) => Promise<{ path: string; type: 'blob' | 'tree'; size?: number }[]>,
   /** How a repository path is shown when an entry has no explicit title. */
   displayPath?: (path: string) => string,
+  /** Map physical repository paths to their logical graph paths. */
+  toLogicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
   const map = yaml.parse(nodemapRaw) as NodeMap;
   if (!map?.nodes?.length) return [];
@@ -504,11 +511,11 @@ export async function loadNodeMap(
     let nodes: KBNode[] = [];
 
     if (entry.file) {
-      nodes = await processSingleFile(entry, readFile);
+      nodes = await processSingleFile(entry, readFile, displayPath);
     } else if (entry.files) {
       nodes = await processMerge(entry, readFile);
     } else if (entry.glob && entry.each === 'file') {
-      nodes = await processGlob(entry, readFile, listFiles);
+      nodes = await processGlob(entry, readFile, listFiles, displayPath);
     } else if (entry.directory) {
       nodes = await processDirectory(entry, listDirectory, displayPath);
     }
@@ -517,7 +524,7 @@ export async function loadNodeMap(
     allNodes.push(...nodes);
   }
 
-  deriveConnections(allNodes, map.nodes, entryNodeIds);
+  deriveConnections(allNodes, map.nodes, entryNodeIds, toLogicalPath);
 
   return allNodes;
 }

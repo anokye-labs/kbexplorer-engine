@@ -4,6 +4,7 @@ import type { GHTreeItem } from '../github-types';
 import type { RepoData, RepoSource } from '../sources/repo-data';
 import { loadFixtureSource } from '../content-model/__tests__/fixtures';
 import { planPathMapping } from '../path-mapping';
+import { FileSystemSource } from '../sources/filesystem-source';
 
 const app = 'packages/app/';
 const mappings: PathMapping[] = [
@@ -91,7 +92,8 @@ const logicalView = (graph: Graph) => ({
     .map(({ source: _source, connections, ...node }) => ({
       ...node,
       connections: connections.filter(c => !c.to.includes('packages')),
-    })),
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id)),
   edges: graph.edges
     .filter(e => !e.from.includes('packages') && !e.to.includes('packages'))
     .map(e => `${e.from} ${e.type} ${e.to} ${e.description}`)
@@ -99,6 +101,71 @@ const logicalView = (graph: Graph) => ({
 });
 
 describe('pathMappings', () => {
+  it('discovers and maps structural files under relocated .github paths', async () => {
+    const physical = 'packages/app/.github/settings.json';
+    const mapPath = 'structured-node-map.yaml';
+    const source = new FileSystemSource('.', {
+      repo: 'template',
+      tree: [blob(physical), blob(mapPath)],
+      readFile: async path => {
+        if (path === physical) return '{"name":"Moved config"}';
+        if (path === mapPath) {
+          return `rules:
+  - glob: ${physical}
+    type: RepositorySettings
+    entityType: relocated-settings
+    titleFrom: name`;
+        }
+        return null;
+      },
+    });
+    const graph = await loadKnowledgeBase(DEFAULT_CONFIG, {
+      source,
+      pathMappings: [{ from: 'packages/app/.github', to: '.github' }],
+    });
+    const node = graph.nodes.find(candidate => candidate.entityType === 'relocated-settings');
+
+    expect(node?.title).toBe('Moved config');
+    expect(node?.id).toBe('gh-config-github-settings-json');
+    expect(node?.source).toEqual({ type: 'structured', entityType: 'relocated-settings', ref: physical });
+  });
+
+  it('uses logical nodemap paths for imports, glob IDs, and default titles', async () => {
+    const physicalMain = 'packages/app/old-main.ts';
+    const physicalTarget = 'packages/app/target.ts';
+    const data = {
+      ...fixture(),
+      tree: [blob(physicalMain), blob(physicalTarget)],
+      authoredContent: {},
+      nodemapRaw: `nodes:
+  - id: entry
+    file: ${physicalMain}
+    connections: imports
+  - id: target
+    file: ${physicalTarget}
+  - id: each
+    glob: packages/app/*.ts
+    each: file`,
+      nodemapFiles: {
+        [physicalMain]: "import target from './target';",
+        [physicalTarget]: 'export default 1;',
+      },
+      listFiles: async () => [physicalMain, physicalTarget],
+      readme: null,
+    };
+    const graph = await load(data, [
+      { from: physicalMain, to: 'src/main.ts' },
+      { from: physicalTarget, to: 'src/target.ts' },
+    ]);
+
+    expect(graph.nodes.find(node => node.id === 'each-main')?.title).toBe('main');
+    expect(graph.nodes.find(node => node.id === 'each-target')?.title).toBe('target');
+    expect(graph.nodes.find(node => node.id === 'entry')?.connections)
+      .toContainEqual(expect.objectContaining({ to: 'target', type: 'references' }));
+    expect(graph.nodes.find(node => node.id === 'entry')?.source)
+      .toEqual({ type: 'file', path: physicalMain });
+  });
+
   it('keeps legacy ids, containment, references and order for a relocated project', async () => {
     const before = await load(fixture());
     const after = await load(fixture(app, ''), mappings);
@@ -109,6 +176,32 @@ describe('pathMappings', () => {
     );
     expect(logicalView(before).edges.join('\n')).toContain('architecture references file-src/views/reading/View.tsx');
     expect(logicalView(before).nodes.map(n => n.id)).toContain('gh-action-src-tools-action-yml');
+  });
+
+  it('resolves physical file mentions and Markdown links against mapped files', async () => {
+    const physicalFile = 'packages/app/lib/foo.ts';
+    const data = {
+      ...fixture(),
+      tree: [blob(physicalFile)],
+      authoredContent: {
+        'content/notes.md': `See ${physicalFile}.\n\n[Build](${physicalFile})`,
+      },
+      nodemapRaw: null,
+      nodemapFiles: {},
+      nodemapDirs: {},
+      structuralFiles: {},
+      readme: null,
+    };
+    const graph = await load(data, [{ from: 'packages/app/lib', to: 'src' }]);
+
+    expect(graph.nodes.find(node => node.id === 'notes')?.rawContent).toContain(physicalFile);
+    expect(graph.nodes.find(node => node.id === 'notes')?.connections)
+      .toContainEqual(expect.objectContaining({ to: 'file-src/foo.ts', type: 'references' }));
+    expect(graph.edges).toContainEqual(expect.objectContaining({
+      from: 'notes',
+      to: 'file-src/foo.ts',
+      type: 'references',
+    }));
   });
 
   it('accepts authored references written with either spelling', async () => {
@@ -274,12 +367,102 @@ Holder.`;
     expect(await load(fixture(app), [])).toEqual(await load(fixture(app)));
   });
 
-  it('keeps the git ordering of a remote tree', () => {
+  it('preserves supplied tree order when mapping paths', () => {
     const dir = (path: string): GHTreeItem => ({ ...blob(path), type: 'tree' });
-    const physical = [blob('a-b.ts'), dir('pkg'), dir('pkg/src'), blob('pkg/src/x.ts')];
+    const physical = [blob('z.ts'), dir('pkg'), blob('a-b.ts'), dir('pkg/src'), blob('pkg/src/x.ts')];
     const plan = planPathMapping([{ from: 'pkg/src', to: 'a' }], physical);
 
-    expect(plan?.tree.map(item => item.path)).toEqual(['a-b.ts', 'a', 'a/x.ts', 'pkg']);
+    expect(plan?.tree.map(item => item.path)).toEqual(['z.ts', 'pkg', 'a-b.ts', 'a', 'a/x.ts']);
+  });
+
+  it('resolves directories synthesized by file-only mappings to physical directories', () => {
+    const plan = planPathMapping(
+      [{ from: 'packages/app/src/a.ts', to: 'src/a.ts' }],
+      [blob('packages/app/src/a.ts')],
+    );
+
+    expect(plan?.toPhysical('src')).toBe('packages/app/src');
+  });
+
+  it('maps matching authored identities even when no file tree is available', () => {
+    const plan = planPathMapping([{ from: `${app}src`, to: 'src' }], []);
+    const mapped = plan?.transform.apply([
+      {
+        id: 'notes',
+        title: 'Notes',
+        cluster: 'docs',
+        content: '',
+        rawContent: '',
+        emoji: 'Document',
+        connections: [],
+        source: { type: 'authored', file: `${app}src/notes.md` },
+        identity: `urn:file:${app}src/notes.md`,
+      },
+      {
+        id: 'custom',
+        title: 'Custom',
+        cluster: 'docs',
+        content: '',
+        rawContent: '',
+        emoji: 'Document',
+        connections: [],
+        source: { type: 'authored', file: 'content/custom.md' },
+        identity: `urn:file:${app}src/virtual.ts`,
+      },
+      {
+        id: 'directory',
+        title: 'src/',
+        cluster: 'infra',
+        content: '',
+        rawContent: '',
+        emoji: 'Folder',
+        connections: [],
+        source: { type: 'file', path: `${app}src/` },
+        identity: `urn:file:${app}src/`,
+      },
+    ], { readme: null });
+
+    expect(mapped?.[0]?.identity).toBe('urn:file:src/notes.md');
+    expect(mapped?.[0]?.source).toEqual({ type: 'authored', file: `${app}src/notes.md` });
+    expect(mapped?.[1]?.identity).toBe(`urn:file:${app}src/virtual.ts`);
+    expect(mapped?.[2]?.identity).toBe('urn:file:src/');
+  });
+
+  it('maps nodemap file and directory identities when the filesystem tree is disabled', async () => {
+    const physicalFile = `${app}src/helper.js`;
+    const physicalDir = `${app}src/`;
+    const nodemap = `nodes:
+  - id: helper
+    file: ${physicalFile}
+  - id: source-dir
+    directory: ${physicalDir}`;
+    const source = new FileSystemSource('.', {
+      repo: 'template',
+      includeFileTree: false,
+      tree: [blob(physicalFile), blob('nodemap.yaml')],
+      readFile: async path => path === 'nodemap.yaml' ? nodemap : path === physicalFile ? 'export const helper = true;' : null,
+      listDir: async dir => dir === physicalDir ? [blob(physicalFile)] : [],
+    });
+    const graph = await loadKnowledgeBase(DEFAULT_CONFIG, {
+      source,
+      pathMappings: [{ from: `${app}src`, to: 'src' }],
+    });
+
+    expect(graph.nodes.find(node => node.id === 'helper')?.identity).toBe('urn:file:src/helper.js');
+    expect(graph.nodes.find(node => node.id === 'source-dir')?.identity).toBe('urn:file:src/');
+    expect(graph.nodes.some(node => node.provider === 'files')).toBe(false);
+  });
+
+  it('rejects logical directories assembled from multiple physical directories', () => {
+    const plan = () => planPathMapping(
+      [
+        { from: 'packages/a/a.ts', to: 'src/a.ts' },
+        { from: 'packages/b/b.ts', to: 'src/b.ts' },
+      ],
+      [blob('packages/a/a.ts'), blob('packages/b/b.ts')],
+    );
+
+    expect(plan).toThrow(/multiple physical source directories/);
   });
 
   it.each([

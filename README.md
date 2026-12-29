@@ -131,8 +131,12 @@ passing `[]`, changes nothing.
   to the same node.
 - `source.path`, `source.ref` and `sourceFile.path` stay physical, so reading
   and editing use real files. Authored text is not rewritten.
-- Use `toLogicalPath(path, pathMappings)` to turn a physical path (for example
-  one quoted in authored text) into the `file-<path>` id to look up.
+- Authored references in Markdown and path mentions are resolved against
+  logical paths, while source locations remain physical. Structural files
+  relocated under `.github/` are discovered using their logical paths.
+- `toLogicalPath(path, pathMappings)` returns the logical path; prefix it with
+  `file-` when looking up a file node id.
+- File-tree entry order is preserved as supplied by the source.
 - The longest matching `from` wins. Entries are relative paths without `.` or
   `..` segments, `from` and `to` values are unique, and no `from` may contain or
   sit inside any `to`; otherwise loading throws a `RangeError`.

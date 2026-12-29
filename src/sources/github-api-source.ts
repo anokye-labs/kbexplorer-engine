@@ -49,7 +49,8 @@ import type { ContentModelSource } from '../content-model';
 import { hasExplicitStructuredContentPath, resolveStructuredContentPath } from '../structured-content';
 import { collectNodemapData } from '../nodemap';
 import type { EngineEnv } from '../env';
-import type { RepoData, RepoSource, RepoPullRequest, RepoMetadata } from './repo-data';
+import type { RepoData, RepoSource, RepoSourceOptions, RepoPullRequest, RepoMetadata } from './repo-data';
+import { toLogicalPath } from '../path-mapping';
 
 export type ResolutionPreset = 'summary' | 'standard' | 'full';
 
@@ -74,8 +75,10 @@ interface FetchedData {
 }
 
 /** Whether a repo path is a `.github` structural artifact or a CODEOWNERS file. */
-function isStructuralPath(path: string): boolean {
-  return path.startsWith('.github/') || /(^|\/)CODEOWNERS$/.test(path);
+function isStructuralPath(path: string, mappings?: RepoSourceOptions['pathMappings']): boolean {
+  const isStructural = (candidate: string) =>
+    candidate.startsWith('.github/') || /(^|\/)CODEOWNERS$/.test(candidate);
+  return isStructural(path) || (!!mappings?.length && isStructural(toLogicalPath(path, mappings)));
 }
 
 /** Skip oversized `.github` blobs (mirrors the local manifest cap). */
@@ -153,8 +156,30 @@ export class GitHubApiSource implements RepoSource {
     return (await this.fetch()).themeFileRaw;
   }
 
-  async getRepoData(): Promise<RepoData> {
+  async getRepoData(options?: RepoSourceOptions): Promise<RepoData> {
     const data = await this.fetch();
+    const structuralFiles = { ...data.structuralFiles };
+    const mappings = options?.pathMappings;
+    if (mappings?.length) {
+      const structuralPaths = data.tree
+        .filter(item =>
+          item.type === 'blob' &&
+          isStructuralPath(item.path, mappings) &&
+          !(typeof item.size === 'number' && item.size > MAX_STRUCTURAL_FILE_SIZE) &&
+          structuralFiles[item.path] === undefined,
+        )
+        .map(item => item.path);
+      if (structuralPaths.length > 0) {
+        try {
+          const files = await fetchFiles(this.source, structuralPaths, this.env, this.cache);
+          for (const [path, content] of files) {
+            if (content.length <= MAX_STRUCTURAL_FILE_SIZE) structuralFiles[path] = content;
+          }
+        } catch {
+          // A relocated structural file can be absent or inaccessible.
+        }
+      }
+    }
     return {
       repo: this.source.repo,
       tree: data.tree,
@@ -192,7 +217,7 @@ export class GitHubApiSource implements RepoSource {
       branches: data.branches,
       repoMetadata: data.repoMetadata,
       releases: data.releases,
-      structuralFiles: data.structuralFiles,
+      structuralFiles,
       structuredNodeMapRaw: data.structuredNodeMapRaw,
       contentModel: data.contentModel ?? null,
       readme: data.readme,
