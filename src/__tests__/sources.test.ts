@@ -7,7 +7,7 @@
  * plus the read-only ManifestSource invariant. Fully self-contained: the API
  * source's fetch is seeded directly, so there is no network access.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { hasAffordance, stagingAreaLink, STAGING_AREA_REL } from '@anokye-labs/kbexplorer-core';
 import { DEFAULT_CONFIG } from '../default-config';
 import { GitHubApiSource } from '../sources/github-api-source';
@@ -76,6 +76,44 @@ describe('GitHubApiSource — Git ≠ GitHub families', () => {
     // GitHub operations (merge/comment) never leak onto git resources.
     expect(byKind('file').some(r => hasAffordance(r, 'merge'))).toBe(false);
     expect(byKind('pull-request').some(r => hasAffordance(r, 'merge'))).toBe(true);
+  });
+
+  it('fetches structural files exposed by a physical-to-logical mapping', async () => {
+    const physical = 'packages/app/.github/workflows/ci.yml';
+    const src = new GitHubApiSource(DEFAULT_CONFIG.source, 'standard');
+    (src as unknown as { fetchPromise: Promise<unknown> }).fetchPromise = Promise.resolve({
+      issues: [],
+      pullRequests: [],
+      tree: [{ path: physical, type: 'blob', size: 12 }],
+      readme: null,
+      commits: [],
+      releases: [],
+      branches: [],
+      repoMetadata: null,
+      authoredContent: {},
+      structuralFiles: {},
+      structuredNodeMapRaw: null,
+      contentModel: null,
+      config: DEFAULT_CONFIG,
+      themeFileRaw: null,
+      nodemapRaw: null,
+      nodemapFiles: {},
+      nodemapDirs: {},
+    });
+    const encoded = btoa('name: CI');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ content: encoded, encoding: 'base64' }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )));
+
+    try {
+      const data = await src.getRepoData({
+        pathMappings: [{ from: 'packages/app/.github', to: '.github' }],
+      });
+      expect(data.structuralFiles[physical]).toBe('name: CI');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

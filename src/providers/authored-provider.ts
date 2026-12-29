@@ -26,6 +26,9 @@ export class AuthoredProvider implements GraphProvider {
     nodemapFiles?: Record<string, string>,
     nodemapDirs?: Record<string, Array<{ path: string; type: 'blob' | 'tree'; size?: number }>>,
     listFiles?: (pattern: string) => Promise<string[]>,
+    private readonly displayPath?: (path: string) => string,
+    private readonly toPhysicalPath?: (path: string) => string,
+    private readonly logicalFiles?: ReadonlySet<string>,
   ) {
     this.authoredContent = authoredContent;
     this.nodemapRaw = nodemapRaw;
@@ -44,7 +47,7 @@ export class AuthoredProvider implements GraphProvider {
       // twice (this provider keeps the plain prose / `urn:content:` path).
       if (isRichAuthoredMarkdown(raw)) continue;
       try {
-        const node = parseMarkdownFile(path, raw);
+        const node = parseMarkdownFile(path, raw, this.displayPath, this.logicalFiles);
         node.provider = 'authored';
         // parseMarkdownFile already sets identity via assignIdentity,
         // but ensure the urn:content: prefix is present
@@ -71,6 +74,9 @@ export class AuthoredProvider implements GraphProvider {
         readFile,
         this.listFiles,
         listDirectory,
+        this.displayPath,
+        this.displayPath,
+        this.toPhysicalPath,
       );
 
       for (const node of nodemapNodes) {

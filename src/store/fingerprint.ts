@@ -5,6 +5,7 @@ import {
 } from '@anokye-labs/kbexplorer-core';
 import type { RepoData, RepoSource } from '../sources/repo-data';
 import type { FileTreeOptions } from '../parser';
+import type { PathMapping } from '../path-mapping';
 
 // v8: consume valid URL punctuation without hiding adjacent Markdown links.
 // v7: exclude parenthesized URL paths from inferred local file references.
@@ -33,8 +34,16 @@ export function buildProviderResultCacheKey(
   providerId: string = GRAPH_STORE_PROVIDER_ID,
   previousContentHash?: ContentHash,
   fileTree?: FileTreeOptions,
+  pathMappings?: PathMapping[],
 ): Promise<GraphStoreCacheKey> {
   return contentHashFor({
+    // Omitted when unused so existing cache keys stay valid.
+    ...(pathMappings?.length
+      ? {
+          pathMappings: [...pathMappings].sort((a, b) => a.from.localeCompare(b.from)),
+          pathMappingDerivation: 3,
+        }
+      : {}),
     apiVersion: GRAPH_STORE_API_VERSION,
     cacheKeyVersion: GRAPH_STORE_CACHE_KEY_VERSION,
     derivationVersion: GRAPH_STORE_DERIVATION_VERSION,
@@ -43,6 +52,9 @@ export function buildProviderResultCacheKey(
     previousContentHash,
     config,
     data: stableProviderData(data, providerId),
+    ...((providerId === 'authored' || providerId === GRAPH_STORE_PROVIDER_ID) && pathMappings?.length
+      ? { authoredFilePaths: (data.pathMappingTree ?? data.tree).filter(item => item.type === 'blob').map(item => item.path) }
+      : {}),
     ...(providerId === 'files' || providerId === GRAPH_STORE_PROVIDER_ID
       ? { fileTree: { maxDirectoryDepth: fileTree?.maxDirectoryDepth ?? 2 } }
       : {}),

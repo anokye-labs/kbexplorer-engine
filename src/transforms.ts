@@ -18,7 +18,7 @@
  */
 import { renderSafeMarkdown } from './safe-markdown';
 import type { KBNode } from '@anokye-labs/kbexplorer-core';
-import { extractIssueRefs, splitIntoSections } from './parser';
+import { directoryPathMentioned, extractIssueRefs, splitIntoSections } from './parser';
 
 /**
  * Source-agnostic input the transform stage needs beyond the provider nodes.
@@ -28,6 +28,8 @@ import { extractIssueRefs, splitIntoSections } from './parser';
 export interface TransformContext {
   /** Raw README markdown for the source, or null when absent. */
   readme: string | null;
+  /** Resolve logical paths to their physical spelling when path mapping is enabled. */
+  toPhysicalPath?: (path: string) => string;
 }
 
 /**
@@ -85,7 +87,11 @@ export const readmeTransform: GraphTransform = {
     }
     for (const dir of dirNodes) {
       const dirName = dir.title.replace(/\/$/, '');
-      if (lower.includes(`${dirName}/`) || lower.includes(`\`${dirName}\``)) {
+      if (
+        lower.includes(`${dirName}/`)
+        || lower.includes(`\`${dirName}\``)
+        || directoryPathMentioned(readme, dir, ctx.toPhysicalPath)
+      ) {
         readmeConns.push({ to: dir.id, description: `References ${dirName}/` });
       }
     }
@@ -120,7 +126,7 @@ export const readmeTransform: GraphTransform = {
  */
 export const issueDirectoryLinkTransform: GraphTransform = {
   name: 'issue-directory-link',
-  apply(nodes) {
+  apply(nodes, ctx) {
     const issueNodes = selectIssueNodes(nodes);
     const dirNodes = selectDirNodes(nodes);
     const dirNames = dirNodes.map(d => d.title.replace(/\/$/, ''));
@@ -130,7 +136,8 @@ export const issueDirectoryLinkTransform: GraphTransform = {
         if (node.rawContent && (
           node.rawContent.includes(`${dir}/`) ||
           node.rawContent.includes(`\`${dir}\``) ||
-          node.rawContent.toLowerCase().includes(dir.toLowerCase())
+          node.rawContent.toLowerCase().includes(dir.toLowerCase()) ||
+          directoryPathMentioned(node.rawContent, dirNodes[i]!, ctx.toPhysicalPath)
         )) {
           node.connections.push({ to: dirNodes[i]!.id, description: `References ${dir}/` });
         }
@@ -146,7 +153,7 @@ export const issueDirectoryLinkTransform: GraphTransform = {
  */
 export const issueSplitTransform: GraphTransform = {
   name: 'issue-split',
-  apply(nodes) {
+  apply(nodes, ctx) {
     const issueNodes = selectIssueNodes(nodes);
     const dirNodes = selectDirNodes(nodes);
     const expandedIssues: KBNode[] = [];
@@ -154,6 +161,7 @@ export const issueSplitTransform: GraphTransform = {
       const sectionNodes = splitIntoSections(
         node.id, node.title, node.rawContent, node.cluster, node.emoji ?? 'Pin',
         node.source, [...issueNodes, ...dirNodes],
+        ctx.toPhysicalPath,
       );
       if (sectionNodes.length > 0) {
         const idx = nodes.indexOf(node);

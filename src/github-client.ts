@@ -46,6 +46,44 @@ function resolveApiBase(env?: EngineEnv): string {
   return (env?.VITE_GH_API_BASE as string | undefined) ?? DEFAULT_GH_API_BASE;
 }
 
+function encodeRepositorySegment(segment: string, label: string): string {
+  let decoded = segment;
+  for (let i = 0; i <= segment.length; i++) {
+    // Inspect percent-encoded bytes individually without requiring valid UTF-8.
+    const next = decoded.replace(/%([0-9a-f]{2})/gi, (_match, byte: string) =>
+      String.fromCharCode(parseInt(byte, 16)));
+    if (next === decoded) break;
+    decoded = next;
+  }
+  if (
+    !decoded ||
+    decoded === '.' ||
+    decoded === '..' ||
+    [...decoded].some(character => {
+      const code = character.charCodeAt(0);
+      return character === '/' || character === '\\' || code <= 0x1f || code === 0x7f;
+    })
+  ) {
+    throw new RangeError(`Invalid ${label} path segment`);
+  }
+  try {
+    return encodeURIComponent(segment);
+  } catch {
+    throw new RangeError(`Invalid ${label} path segment`);
+  }
+}
+
+function encodeRepositoryPath(path: string): string {
+  if (path.includes('\\')) {
+    throw new RangeError('Repository file paths must use forward slashes');
+  }
+  const segments = path.split('/');
+  if (segments.some(segment => !segment)) {
+    throw new RangeError('Repository file paths must not contain empty segments');
+  }
+  return segments.map(segment => encodeRepositorySegment(segment, 'repository')).join('/');
+}
+
 async function ghFetch<T>(
   path: string,
   env?: EngineEnv,
@@ -122,12 +160,15 @@ export interface CacheStore {
 /** Fetch and decode a single file from the repo. */
 export async function fetchFile(source: SourceConfig, path: string, env?: EngineEnv, cache?: CacheStore): Promise<string> {
   const branch = source.branch ?? 'main';
+  const owner = encodeRepositorySegment(source.owner, 'repository owner');
+  const repo = encodeRepositorySegment(source.repo, 'repository name');
+  const encodedPath = encodeRepositoryPath(path);
   const key = `file:${source.owner}/${source.repo}:${path}`;
   const hit = cache?.get<string>(key);
   if (hit !== undefined) return hit;
 
   const { data } = await ghFetch<GHFileContent>(
-    `/repos/${source.owner}/${source.repo}/contents/${path}?ref=${branch}`,
+    `/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`,
     env,
   );
 
@@ -215,7 +256,7 @@ export async function fetchCommits(source: SourceConfig, count = 30, env?: Engin
 
   const branch = source.branch ?? 'main';
   const { data } = await ghFetch<GHCommit[]>(
-    `/repos/${source.owner}/${source.repo}/commits?sha=${branch}&per_page=${count}`,
+    `/repos/${source.owner}/${source.repo}/commits?sha=${encodeURIComponent(branch)}&per_page=${count}`,
     env,
   );
 
