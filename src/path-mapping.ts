@@ -67,18 +67,25 @@ function sortLike(original: GHTreeItem[], mapped: GHTreeItem[]): GHTreeItem[] {
   return mapped.sort(used ?? ((a, b) => a.path.localeCompare(b.path)));
 }
 
-function translateTarget(target: string, toLogical: Translate) {
+function translateTarget(target: string, toLogical: Translate, fileTreeIds: Set<string>) {
   const prefix = /^(?:file|dir)-/.exec(target)?.[0] ?? '';
+  if (!prefix) return { physical: target, logical: target, to: target, rewritten: false };
   const physical = target.slice(prefix.length);
   const logical = toLogical(physical);
-  return { physical, logical, to: `${prefix}${logical}`, rewritten: logical !== physical };
+  const to = `${prefix}${logical}`;
+  const rewritten = logical !== physical && fileTreeIds.has(to);
+  return { physical, logical, to: rewritten ? to : target, rewritten };
 }
 
-function canonicalConnections(connections: Connection[], toLogical: Translate): Connection[] {
+function canonicalConnections(
+  connections: Connection[],
+  toLogical: Translate,
+  fileTreeIds: Set<string>,
+): Connection[] {
   const seen = new Map<string, boolean>();
   const result: Connection[] = [];
   for (const connection of connections) {
-    const { physical, logical, to, rewritten } = translateTarget(connection.to, toLogical);
+    const { physical, logical, to, rewritten } = translateTarget(connection.to, toLogical, fileTreeIds);
     // Two spellings of one target collapse into one edge, as they did before the move.
     const earlier = seen.get(to);
     if (earlier !== undefined && (earlier || rewritten) && connection.source !== 'frontmatter') continue;
@@ -151,11 +158,22 @@ export function planPathMapping(
     transform: {
       name: 'path-mapping',
       apply(nodes: KBNode[]) {
+        const fileTreeIds = new Set(
+          nodes.filter(node => node.provider === 'files').map(node => node.id),
+        );
         for (const node of nodes) {
-          node.connections = canonicalConnections(node.connections, toLogical);
-          if (node.parent) node.parent = translateTarget(node.parent, toLogical).to;
-          if (node.identity?.startsWith('urn:file:')) {
-            node.identity = `urn:file:${toLogical(node.identity.slice('urn:file:'.length))}`;
+          node.connections = canonicalConnections(node.connections, toLogical, fileTreeIds);
+          if (node.parent) node.parent = translateTarget(node.parent, toLogical, fileTreeIds).to;
+          if (node.identity?.startsWith('urn:file:') && node.source.type === 'file') {
+            const sourcePath = node.source.path;
+            const logical = toLogical(sourcePath);
+            if (
+              logical !== sourcePath
+              && node.identity === `urn:file:${sourcePath}`
+              && (fileTreeIds.has(`file-${logical}`) || fileTreeIds.has(`dir-${logical}`))
+            ) {
+              node.identity = `urn:file:${logical}`;
+            }
           }
           if (node.provider === 'files' && node.source.type === 'file') {
             node.source = { ...node.source, path: physicalPath(node.source.path) };

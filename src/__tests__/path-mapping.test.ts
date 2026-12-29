@@ -117,6 +117,68 @@ Child.`;
     expect(graph.edges).toContainEqual(expect.objectContaining({ from: 'dir-src', to: 'child' }));
   });
 
+  it('preserves custom file-shaped IDs without a matching file-tree identity', async () => {
+    const customId = 'file-packages/app/src/virtual.ts';
+    const customParent = 'dir-packages/app/src/custom';
+    const data = fixture(app);
+    data.authoredContent['content/holder.md'] = `---
+id: holder
+connections:
+  - to: ${customId}
+---
+Holder.`;
+    data.authoredContent['content/custom.md'] = `---
+id: ${customId}
+identity: urn:file:packages/app/src/virtual.ts
+---
+Custom target.`;
+    data.authoredContent['content/child.md'] = `---
+id: child
+parent: ${customParent}
+---
+Child.`;
+    data.authoredContent['content/custom-parent.md'] = `---
+id: ${customParent}
+---
+Custom parent.`;
+
+    const graph = await load(data, mappings);
+    expect(graph.nodes.find(node => node.id === 'holder')?.connections)
+      .toContainEqual(expect.objectContaining({ to: customId, source: 'frontmatter' }));
+    expect(graph.nodes.find(node => node.id === customId)?.identity)
+      .toBe('urn:file:packages/app/src/virtual.ts');
+    expect(graph.edges).toContainEqual(expect.objectContaining({
+      from: 'holder',
+      to: customId,
+      source: 'frontmatter',
+    }));
+    expect(graph.nodes.find(node => node.id === 'child')?.parent).toBe(customParent);
+    expect(graph.edges).toContainEqual(expect.objectContaining({
+      from: customParent,
+      to: 'child',
+      type: 'contains',
+    }));
+  });
+
+  it('rewrites references only when the mapped file-tree node exists', async () => {
+    const data = fixture(app);
+    data.authoredContent['content/holder.md'] = `---
+id: holder
+connections:
+  - to: file-${app}src/App.tsx
+---
+Holder.`;
+
+    const graph = await load(data, mappings);
+    expect(graph.nodes.find(node => node.id === 'holder')?.connections)
+      .toContainEqual(expect.objectContaining({ to: 'file-src/App.tsx', source: 'frontmatter' }));
+    expect(graph.edges).toContainEqual(expect.objectContaining({
+      from: 'holder',
+      to: 'file-src/App.tsx',
+      source: 'frontmatter',
+    }));
+  });
+
   it('reports physical locations for reading and editing', async () => {
     const data = fixture(app);
     data.contentModel = { ...loadFixtureSource(), root: `${app}src/model` };
