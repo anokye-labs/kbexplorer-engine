@@ -268,6 +268,7 @@ async function processDirectory(
   listDirectory?: (
     dir: string,
   ) => Promise<{ path: string; type: 'blob' | 'tree'; size?: number }[]>,
+  displayPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
   if (!listDirectory) return [];
 
@@ -281,7 +282,7 @@ async function processDirectory(
     return `${icon} ${name}${size}`;
   });
 
-  const title = entry.title ?? dir;
+  const title = entry.title ?? displayPath(dir);
   const rawContent = `## ${title}\n\n${lines.join('\n')}`;
   const html = renderSafeMarkdown(rawContent);
 
@@ -490,6 +491,8 @@ export async function loadNodeMap(
   listDirectory?: (
     dir: string,
   ) => Promise<{ path: string; type: 'blob' | 'tree'; size?: number }[]>,
+  /** How a repository path is shown when an entry has no explicit title. */
+  displayPath?: (path: string) => string,
 ): Promise<KBNode[]> {
   const map = yaml.parse(nodemapRaw) as NodeMap;
   if (!map?.nodes?.length) return [];
@@ -507,7 +510,7 @@ export async function loadNodeMap(
     } else if (entry.glob && entry.each === 'file') {
       nodes = await processGlob(entry, readFile, listFiles);
     } else if (entry.directory) {
-      nodes = await processDirectory(entry, listDirectory);
+      nodes = await processDirectory(entry, listDirectory, displayPath);
     }
 
     entryNodeIds.set(entry.id, nodes.map(n => n.id));

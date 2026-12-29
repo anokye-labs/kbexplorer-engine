@@ -200,6 +200,10 @@ export { collectProviderNodes, orchestrate, orchestrateWithTransforms } from './
 export { registerProviders, loadKnowledgeBase } from './loader';
 export type { LoadKnowledgeBaseOptions } from './loader';
 
+// -- path-mapping.ts -------------------------------------------------------------------------
+export { toLogicalPath } from './path-mapping';
+export type { PathMapping } from './path-mapping';
+
 // -- validate-graph.ts (anokye-labs/kbexplorer-engine#18) --------------------------------------
 export { validateGraph } from './validate-graph';
 export type {

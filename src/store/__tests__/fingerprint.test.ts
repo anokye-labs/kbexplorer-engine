@@ -69,6 +69,17 @@ describe('graph store fingerprints', () => {
     expect(after).toEqual(before);
   });
 
+  it('invalidates every provider only when path mappings are given', async () => {
+    const key = (providerId: string, mappings?: Array<{ from: string; to: string }>) =>
+      buildProviderResultCacheKey(source, config, data, providerId, undefined, undefined, mappings);
+    const mappings = [{ from: 'a/src', to: 'src' }, { from: 'a/public', to: 'public' }];
+    for (const providerId of ['files', 'authored', 'work']) {
+      expect(await key(providerId, [])).toEqual(await key(providerId));
+      expect((await key(providerId, mappings)).contentHash).not.toEqual((await key(providerId)).contentHash);
+      expect(await key(providerId, [...mappings].reverse())).toEqual(await key(providerId, mappings));
+    }
+  });
+
   it('is stable for unchanged provider inputs', async () => {
     const first = await buildProviderResultCacheKey(source, config, data, 'files');
     const second = await buildProviderResultCacheKey(source, config, data, 'files');

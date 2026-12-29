@@ -1,0 +1,178 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_CONFIG, loadKnowledgeBase, toLogicalPath, type PathMapping } from '../index';
+import type { GHTreeItem } from '../github-types';
+import type { RepoData, RepoSource } from '../sources/repo-data';
+import { loadFixtureSource } from '../content-model/__tests__/fixtures';
+import { planPathMapping } from '../path-mapping';
+
+const app = 'packages/app/';
+const mappings: PathMapping[] = [
+  { from: `${app}src`, to: 'src' },
+  { from: `${app}public`, to: 'public' },
+  { from: `${app}canvas.html`, to: 'canvas.html' },
+];
+
+const movedPaths = [
+  'canvas.html',
+  'public/config.json',
+  'src/App.tsx',
+  'src/main.tsx',
+  'src/engine/graph.ts',
+  'src/views/reading/View.tsx',
+];
+const fixedPaths = ['content/architecture.md', 'package.json', 'scripts/build.ts', 'vite.config.ts'];
+
+const blob = (path: string): GHTreeItem => ({ path, type: 'blob', mode: '', sha: '', url: '' });
+
+/** The same repository before (`prefix === ''`) and after moving the app under `prefix`. */
+function fixture(prefix = '', spelling = prefix): RepoData {
+  const at = (path: string) => `${prefix}${path}`;
+  const tree = [...fixedPaths, ...movedPaths.map(at)].sort((a, b) => a.localeCompare(b)).map(blob);
+  if (prefix) tree.push(blob('packages/app/package.json'));
+  return {
+    repo: 'template',
+    tree,
+    authoredContent: {
+      'content/architecture.md': `---
+id: architecture
+---
+Uses \`${spelling}src/App.tsx\` and \`${spelling}src/engine/graph.ts\`.
+See [the view](../${spelling}src/views/reading/View.tsx).`,
+    },
+    nodemapRaw: `nodes:
+  - id: entry
+    file: ${at('src/main.tsx')}
+    connections: imports
+  - id: app
+    file: ${at('src/App.tsx')}
+  - id: engine
+    directory: ${at('src/engine')}
+`,
+    nodemapFiles: {
+      [at('src/main.tsx')]: "import App from './App';",
+      [at('src/App.tsx')]: 'export default 1;',
+    },
+    nodemapDirs: { [at('src/engine')]: [{ path: at('src/engine/graph.ts'), type: 'blob' }] },
+    listFiles: async () => [],
+    issues: [], pullRequests: [], commits: [], branches: [], repoMetadata: null, releases: [],
+    structuralFiles: { [at('src/tools/action.yml')]: 'name: Tool' },
+    structuredNodeMapRaw: null,
+    contentModel: null,
+    readme: `Start at [main](${spelling}src/main.tsx).`,
+  };
+}
+
+const sourceOf = (data: RepoData) => ({ id: 'test', getRepoData: async () => data }) as unknown as RepoSource;
+const load = (data: RepoData, pathMappings?: PathMapping[]) =>
+  loadKnowledgeBase(DEFAULT_CONFIG, { source: sourceOf(data), ...(pathMappings ? { pathMappings } : {}) });
+
+type Graph = Awaited<ReturnType<typeof load>>;
+
+/** Everything a consumer sees except the physical source locations. */
+const logicalView = (graph: Graph) => ({
+  nodes: graph.nodes
+    // packages/app/package.json is new in the relocated repository and has no legacy counterpart.
+    .filter(n => !n.id.includes('packages'))
+    .map(({ source: _source, connections, ...node }) => ({
+      ...node,
+      connections: connections.filter(c => !c.to.includes('packages')),
+    })),
+  edges: graph.edges
+    .filter(e => !e.from.includes('packages') && !e.to.includes('packages'))
+    .map(e => `${e.from} ${e.type} ${e.to} ${e.description}`)
+    .sort(),
+});
+
+describe('pathMappings', () => {
+  it('keeps legacy ids, containment, references and order for a relocated project', async () => {
+    const before = await load(fixture());
+    const after = await load(fixture(app, ''), mappings);
+
+    expect(logicalView(after)).toEqual(logicalView(before));
+    expect(logicalView(before).edges.filter(e => e.startsWith('entry '))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^entry \S+ app /)]),
+    );
+    expect(logicalView(before).edges.join('\n')).toContain('architecture references file-src/views/reading/View.tsx');
+    expect(logicalView(before).nodes.map(n => n.id)).toContain('gh-action-src-tools-action-yml');
+  });
+
+  it('accepts authored references written with either spelling', async () => {
+    const legacy = await load(fixture(app, ''), mappings);
+    const updated = await load(fixture(app, app), mappings);
+    const edges = (graph: Graph) => logicalView(graph).edges;
+
+    expect(edges(updated)).toEqual(edges(legacy));
+  });
+
+  it('keeps containment for a frontmatter parent that names a physical directory', async () => {
+    const data = fixture(app);
+    data.authoredContent['content/child.md'] = `---
+id: child
+parent: dir-${app}src
+---
+Child.`;
+    const graph = await load(data, mappings);
+
+    expect(graph.nodes.find(n => n.id === 'child')?.parent).toBe('dir-src');
+    expect(graph.edges).toContainEqual(expect.objectContaining({ from: 'dir-src', to: 'child' }));
+  });
+
+  it('reports physical locations for reading and editing', async () => {
+    const data = fixture(app);
+    data.contentModel = { ...loadFixtureSource(), root: `${app}src/model` };
+    const graph = await load(data, mappings);
+    const source = (id: string) => graph.nodes.find(n => n.id === id)?.source;
+
+    expect(source('file-src/App.tsx')).toEqual({ type: 'file', path: `${app}src/App.tsx` });
+    expect(source('dir-src')).toEqual({ type: 'file', path: `${app}src` });
+    expect(source('dir-content')).toEqual({ type: 'file', path: 'content' });
+    expect(source('app')).toEqual({ type: 'file', path: `${app}src/App.tsx` });
+    expect(source('gh-action-src-tools-action-yml')).toMatchObject({ ref: `${app}src/tools/action.yml` });
+    const modelFiles = graph.nodes.flatMap(n => (n.sourceFile ? [n.sourceFile.path] : []));
+    expect(modelFiles.length).toBeGreaterThan(0);
+    expect(modelFiles.every(path => path.startsWith(`${app}src/model/`))).toBe(true);
+  });
+
+  it('leaves the graph unchanged when no mapping is given', async () => {
+    expect(await load(fixture(app), [])).toEqual(await load(fixture(app)));
+  });
+
+  it('keeps the git ordering of a remote tree', () => {
+    const dir = (path: string): GHTreeItem => ({ ...blob(path), type: 'tree' });
+    const physical = [blob('a-b.ts'), dir('pkg'), dir('pkg/src'), blob('pkg/src/x.ts')];
+    const plan = planPathMapping([{ from: 'pkg/src', to: 'a' }], physical);
+
+    expect(plan?.tree.map(item => item.path)).toEqual(['a-b.ts', 'a', 'a/x.ts', 'pkg']);
+  });
+
+  it('translates paths for consumers, honouring segment boundaries', () => {
+    expect(toLogicalPath(`${app}src/App.tsx`, mappings)).toBe('src/App.tsx');
+    expect(toLogicalPath(`${app}canvas.html`, mappings)).toBe('canvas.html');
+    expect(toLogicalPath(`${app}src-old/App.tsx`, mappings)).toBe(`${app}src-old/App.tsx`);
+    expect(toLogicalPath('a/b/x', [{ from: 'a', to: 'one' }, { from: 'a/b', to: 'two' }])).toBe('two/x');
+    expect(toLogicalPath('pkg/.config/x', [{ from: 'pkg/.config', to: 'settings/.config' }]))
+      .toBe('settings/.config/x');
+  });
+
+  it.each([
+    ['two files at one logical path', ['src/App.tsx', `${app}src/App.tsx`]],
+    ['a file where a directory belongs', ['src', `${app}src/App.tsx`]],
+  ])('rejects %s', async (_label, paths) => {
+    const data = { ...fixture(), tree: paths.map(blob) };
+    await expect(load(data, mappings)).rejects.toThrow(/pathMappings collision/);
+  });
+
+  it.each<[string, PathMapping[]]>([
+    ['empty', [{ from: '', to: 'src' }]],
+    ['absolute', [{ from: '/a', to: 'src' }]],
+    ['trailing slash', [{ from: 'a/', to: 'src' }]],
+    ['backslash', [{ from: 'a\\b', to: 'src' }]],
+    ['dot segment', [{ from: 'a/../b', to: 'src' }]],
+    ['chained', [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }]],
+    ['self-nesting', [{ from: 'a', to: 'a/b' }]],
+    ['duplicate source', [{ from: 'a', to: 'b' }, { from: 'a', to: 'c' }]],
+    ['duplicate target', [{ from: 'a', to: 'c' }, { from: 'b', to: 'c' }]],
+  ])('rejects %s mappings, even for an empty tree', async (_label, invalid) => {
+    await expect(load({ ...fixture(), tree: [] }, invalid)).rejects.toThrow(RangeError);
+  });
+});

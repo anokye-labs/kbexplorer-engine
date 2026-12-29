@@ -25,10 +25,14 @@ import type { EngineEnv } from './env';
 import { buildProviderResultCacheKey } from './store/fingerprint';
 import type { SqliteByteStore } from './store/sqlite-runtime';
 import type { FileTreeOptions } from './parser';
+import { planPathMapping, type PathMapping } from './path-mapping';
+import { DEFAULT_TRANSFORMS } from './transforms';
 
 /** Build + register the provider pipeline from a normalized {@link RepoData} bundle. */
 export function registerProviders(
-  registry: ProviderRegistry, data: RepoData, options: { fileTree?: FileTreeOptions } = {},
+  registry: ProviderRegistry,
+  data: RepoData,
+  options: { fileTree?: FileTreeOptions; toLogicalPath?: (path: string) => string } = {},
 ): void {
   if (data.tree.length > 0) {
     registry.register(new FilesProvider(data.tree, data.repo, undefined, options.fileTree));
@@ -41,6 +45,7 @@ export function registerProviders(
       data.nodemapFiles,
       data.nodemapDirs,
       data.listFiles,
+      options.toLogicalPath,
     ));
   }
 
@@ -85,7 +90,9 @@ export function registerProviders(
   ));
 
   if (Object.keys(data.structuralFiles).length > 0) {
-    registry.register(new StructuralProvider(data.structuralFiles, data.structuredNodeMapRaw));
+    registry.register(new StructuralProvider(
+      data.structuralFiles, data.structuredNodeMapRaw, undefined, options.toLogicalPath,
+    ));
   }
 
   registry.register(new ContentModelProvider(data.contentModel));
@@ -114,6 +121,11 @@ export interface LoadKnowledgeBaseOptions {
   /** Optional file-tree grouping; omitted preserves the legacy two-level depth. */
   fileTree?: FileTreeOptions;
   /**
+   * Physical → logical path prefixes, so a relocated project keeps its graph
+   * ids and references. Source paths stay physical. See {@link PathMapping}.
+   */
+  pathMappings?: PathMapping[];
+  /**
    * The source to load from. When omitted, a {@link GitHubApiSource} is built
    * from `config.source`. Supply a {@link ManifestSource}, `FileSystemSource`,
    * or any custom {@link RepoSource} to load from elsewhere.
@@ -130,6 +142,7 @@ export interface LoadKnowledgeBaseOptions {
 
 type PositionalOptions = {
   fileTree?: FileTreeOptions;
+  pathMappings?: PathMapping[];
   importBaseUrl?: string | URL;
   graphStore?: {
     byteStore?: SqliteByteStore;
@@ -166,6 +179,7 @@ export async function loadKnowledgeBase(
 
   const positionalOptions: PositionalOptions = {};
   if (options.fileTree !== undefined) positionalOptions.fileTree = options.fileTree;
+  if (options.pathMappings !== undefined) positionalOptions.pathMappings = options.pathMappings;
   if (options.importBaseUrl !== undefined) positionalOptions.importBaseUrl = options.importBaseUrl;
   if (options.graphStore !== undefined) positionalOptions.graphStore = options.graphStore;
 
@@ -201,8 +215,18 @@ async function loadFromSource(
 ): Promise<{ graph: KBGraph; config: KBConfig }> {
   const data = await source.getRepoData();
 
+  const mapping = planPathMapping(options?.pathMappings, data.tree);
+  const transforms = mapping ? [...DEFAULT_TRANSFORMS, mapping.transform] : DEFAULT_TRANSFORMS;
+
   const registry = new ProviderRegistry();
-  registerProviders(registry, data, options);
+  registerProviders(
+    registry,
+    mapping ? { ...data, tree: mapping.tree } : data,
+    {
+      ...(options?.fileTree ? { fileTree: options.fileTree } : {}),
+      ...(mapping ? { toLogicalPath: mapping.toLogical } : {}),
+    },
+  );
 
   // External providers declared in config (local-ES-module first; F5).
   if (config.providers && config.providers.length > 0) {
@@ -230,11 +254,14 @@ async function loadFromSource(
       { readme: data.readme },
       store,
       (providerId, previousContentHash) =>
-        buildProviderResultCacheKey(source, config, data, providerId, previousContentHash, options?.fileTree),
+        buildProviderResultCacheKey(
+          source, config, data, providerId, previousContentHash, options?.fileTree, options?.pathMappings,
+        ),
+      transforms,
     );
     return { graph, config };
   }
 
-  const graph = await orchestrateWithTransforms(registry, config, { readme: data.readme });
+  const graph = await orchestrateWithTransforms(registry, config, { readme: data.readme }, transforms);
   return { graph, config };
 }
