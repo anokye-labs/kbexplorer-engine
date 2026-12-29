@@ -73,6 +73,12 @@ interface FetchedData {
   nodemapDirs: Record<string, GHTreeItem[]>;
 }
 
+type RepoFiles = Pick<
+  FetchedData,
+  | 'tree' | 'authoredContent' | 'structuralFiles' | 'structuredNodeMapRaw'
+  | 'contentModel' | 'nodemapFiles' | 'nodemapDirs'
+>;
+
 /** Whether a repo path is a `.github` structural artifact or a CODEOWNERS file. */
 function isStructuralPath(path: string): boolean {
   return path.startsWith('.github/') || /(^|\/)CODEOWNERS$/.test(path);
@@ -332,19 +338,44 @@ export class GitHubApiSource implements RepoSource {
       ? fetchFile(source, config.theme.themesFile, env, cache).catch(() => null)
       : Promise.resolve<string | null>(null);
 
-    const [issues, readme, releases, themeFileRaw, branches, repoMetadata, nodemapRaw] = await Promise.all([
+    const nodemapRawPromise = fetchNodemapRaw(source, env, cache);
+
+    const [
+      issues, pullRequests, readme, releases, themeFileRaw, branches, repoMetadata, nodemapRaw, commits, repoFiles,
+    ] = await Promise.all([
       fetchIssues(source, env, cache).catch(() => [] as GHIssue[]),
+      preset === 'summary'
+        ? Promise.resolve<GHIssue[]>([])
+        : fetchPullRequests(source, env, cache).catch(() => [] as GHIssue[]),
       fetchFile(source, 'README.md', env, cache).catch(() => null),
       fetchReleases(source, 30, env, cache).catch(() => [] as GHRelease[]),
       themeFilePromise,
       fetchBranches(source, env, cache).catch(() => [] as GHBranchInfo[]),
       fetchRepoMetadata(source, env, cache).catch(() => null),
-      fetchNodemapRaw(source, env, cache),
+      nodemapRawPromise,
+      preset === 'full'
+        ? fetchCommits(source, 50, env, cache).catch(() => [] as GHCommit[])
+        : Promise.resolve<GHCommit[]>([]),
+      this.fetchRepoFiles(config, nodemapRawPromise),
     ]);
 
+    return {
+      issues, pullRequests, readme, commits, releases, branches, repoMetadata, config,
+      themeFileRaw: themeFileRaw ?? null, nodemapRaw, ...repoFiles,
+    };
+  }
+
+  /**
+   * The tree and everything located through it. Runs alongside the list
+   * endpoints; its own file groups stay sequential to bound request concurrency.
+   */
+  private async fetchRepoFiles(config: KBConfig, nodemapRawPromise: Promise<string | null>): Promise<RepoFiles> {
+    const source = this.source;
+    const preset = this.preset;
+    const env = this.env;
+    const cache = this.cache;
+
     let tree: GHTreeItem[] = [];
-    let pullRequests: GHIssue[] = [];
-    let commits: GHCommit[] = [];
     const authoredContent: Record<string, string> = {};
     const structuralFiles: Record<string, string> = {};
     let structuredNodeMapRaw: string | null = null;
@@ -353,16 +384,18 @@ export class GitHubApiSource implements RepoSource {
     let nodemapDirs: Record<string, GHTreeItem[]> = {};
 
     if (preset === 'standard' || preset === 'full') {
-      const [treeResult, prResult] = await Promise.all([
-        fetchTree(source, undefined, env, cache).catch(() => [] as GHTreeItem[]),
-        fetchPullRequests(source, env, cache).catch(() => [] as GHIssue[]),
-      ]);
-      tree = treeResult;
-      pullRequests = prResult;
+      const fullTree = await fetchTree(source, undefined, env, cache).catch(() => null);
+      tree = fullTree ?? [];
+      // Every subtree is a slice of the same recursive response; only ask
+      // GitHub again if that request failed.
+      const subtree = async (root: string): Promise<GHTreeItem[]> =>
+        fullTree
+          ? fullTree.filter(item => item.path.startsWith(`${root}/`))
+          : fetchTree(source, root, env, cache);
 
       if (config.source.path) {
         try {
-          const contentTree = await fetchTree(source, config.source.path, env, cache);
+          const contentTree = await subtree(config.source.path);
           const mdFiles = contentTree
             .filter(item => item.type === 'blob' && item.path.endsWith('.md'))
             .map(item => item.path);
@@ -375,7 +408,7 @@ export class GitHubApiSource implements RepoSource {
         }
       }
 
-      contentModel = await this.fetchContentModel(config);
+      contentModel = await this.fetchContentModel(config, subtree);
 
       try {
         const structuralPaths = tree
@@ -397,6 +430,7 @@ export class GitHubApiSource implements RepoSource {
         // `.github` may not exist — safe no-op.
       }
 
+      const nodemapRaw = await nodemapRawPromise;
       if (nodemapRaw !== null) {
         try {
           const collected = await collectNodemapData(
@@ -413,15 +447,7 @@ export class GitHubApiSource implements RepoSource {
       }
     }
 
-    if (preset === 'full') {
-      commits = await fetchCommits(source, 50, env, cache).catch(() => [] as GHCommit[]);
-    }
-
-    return {
-      issues, pullRequests, tree, readme, commits, releases, branches, repoMetadata,
-      authoredContent, structuralFiles, structuredNodeMapRaw, contentModel, config,
-      themeFileRaw: themeFileRaw ?? null, nodemapRaw, nodemapFiles, nodemapDirs,
-    };
+    return { tree, authoredContent, structuralFiles, structuredNodeMapRaw, contentModel, nodemapFiles, nodemapDirs };
   }
 
   /**
@@ -440,13 +466,16 @@ export class GitHubApiSource implements RepoSource {
     return Promise.resolve(out);
   }
 
-  private async fetchContentModel(config: KBConfig): Promise<ContentModelSource | null> {
+  private async fetchContentModel(
+    config: KBConfig,
+    subtree: (root: string) => Promise<GHTreeItem[]>,
+  ): Promise<ContentModelSource | null> {
     const env = this.env;
     const cache = this.cache;
     const root = resolveStructuredContentPath(config, env);
     const explicitPath = hasExplicitStructuredContentPath(config, env);
     try {
-      const contentModelTree = await fetchTree(this.source, root, env, cache);
+      const contentModelTree = await subtree(root);
       const paths = contentModelTree
         .filter(item => item.type === 'blob')
         .map(item => item.path)

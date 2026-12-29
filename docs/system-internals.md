@@ -84,6 +84,10 @@ separate from the loader's bundle.
   `includeFileTree: false` suppresses the exposed tree, not content ingestion.
 * [`GitHubApiSource`](../src/sources/github-api-source.ts) fetches live data
   with `summary`, `standard` or `full` resolution, memoizing its fetch promise.
+  After config, the list endpoints run concurrently with the tree and the files
+  located through it; content, content-model, structural and nodemap file groups
+  stay sequential with each other. Subtrees are filtered from the one recursive
+  tree response, and re-requested only if that request failed.
   Its resource model distinguishes Git (`git://`) from GitHub (`github://`)
   resources and reports affordances per retrieval; these are descriptions of
   possible operations, not a guarantee that the engine performed a write.
