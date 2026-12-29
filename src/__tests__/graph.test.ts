@@ -68,7 +68,11 @@ describe('buildGraph', () => {
     });
 
     it('prefers a node whose id is the address itself', () => {
-      expect(edgesOf([from('kg://target'), makeNode('target'), makeNode('kg://target')])).toContain('a>kg://target');
+      const nodes = [from('kg://target'), makeNode('target'), makeNode('kg://target')];
+      expect(buildGraph(nodes, clusters).edges).toContainEqual(
+        expect.objectContaining({ from: 'a', to: 'kg://target', source: 'frontmatter' }),
+      );
+      expect(nodes[0]!.connections[0]!.to).toBe('kg://target');
     });
 
     it('resolves a canonical identity alongside an address and a plain id', () => {
@@ -88,11 +92,11 @@ describe('buildGraph', () => {
     });
 
     it('prefers an exact node id over a canonical identity match', () => {
-      expect(edgesOf([
-        from('urn:content:target'),
-        makeNode('target', { identity: 'urn:content:target' }),
-        makeNode('urn:content:target'),
-      ])).toContain('a>urn:content:target');
+      const nodes = [from('urn:content:target'), makeNode('target', { identity: 'urn:content:target' }), makeNode('urn:content:target')];
+      expect(buildGraph(nodes, clusters).edges).toContainEqual(
+        expect.objectContaining({ from: 'a', to: 'urn:content:target', source: 'frontmatter' }),
+      );
+      expect(nodes[0]!.connections[0]!.to).toBe('urn:content:target');
     });
 
     it.each(['kg://missing', 'other://target', 'kg://docs/target', 'urn:content:missing', 'URN:content:missing'])('reports %s, which names no node', to => {
