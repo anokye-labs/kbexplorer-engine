@@ -176,12 +176,18 @@ describe('ManifestSource — read-only', () => {
         { path: 'src/real.ts', type: 'blob' as const },
         { path: 'src/empty', type: 'tree' as const },
         { path: 'src/generated/real.ts', type: 'blob' as const },
+        { path: 'src/generated/deep/nested/real.ts', type: 'blob' as const },
       ]) {
         const source = new ManifestSource(
           { ...manifest, tree: [...manifest.tree, extra] }, DEFAULT_CONFIG, { excludeTreeFiles: [generated] },
         );
-        await expect(load(source)).rejects.toThrow(/pathMappings collision/);
+        await expect(load(source))
+          .rejects.toThrow('pathMappings collision: logical directory "src" has multiple physical source directories');
         expect((await source.getRepoData()).tree).toContainEqual(extra);
+        expect((await source.getRepoData()).tree).toContainEqual({ path: 'src', type: 'tree' });
+        if (extra.path.startsWith('src/generated/')) {
+          expect((await source.getRepoData()).tree).toContainEqual({ path: 'src/generated', type: 'tree' });
+        }
       }
     });
 
@@ -227,6 +233,30 @@ describe('ManifestSource — read-only', () => {
       };
       const source = new ManifestSource(input, DEFAULT_CONFIG, { excludeTreeFiles: [generated] });
       expect((await source.getRepoData()).tree).toEqual(input.tree);
+    });
+
+    it('only removes named blobs and ancestor directories made empty by those removals', async () => {
+      const input: RepoManifest = {
+        ...manifest,
+        tree: [
+          { path: 'src', type: 'tree' },
+          { path: 'src/generated', type: 'tree' },
+          { path: 'src/generated/nested', type: 'tree' },
+          { path: generated, type: 'blob' },
+          { path: 'src/generated/nested/second.json', type: 'blob' },
+          { path: 'src/generated/keep', type: 'tree' },
+          { path: 'unrelated/empty', type: 'tree' },
+        ],
+      };
+      const source = new ManifestSource(input, DEFAULT_CONFIG, {
+        excludeTreeFiles: [generated, 'src/generated/nested/second.json', 'src/generated/keep'],
+      });
+      expect((await source.getRepoData()).tree).toEqual([
+        { path: 'src', type: 'tree' },
+        { path: 'src/generated', type: 'tree' },
+        { path: 'src/generated/keep', type: 'tree' },
+        { path: 'unrelated/empty', type: 'tree' },
+      ]);
     });
   });
 
