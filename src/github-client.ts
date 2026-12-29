@@ -148,8 +148,8 @@ export async function fetchRecursiveTree(
   cache?: CacheStore,
 ): Promise<{ items: GHTreeItem[]; complete: boolean }> {
   const branch = source.branch ?? 'main';
-  const key = `tree:${source.owner}/${source.repo}:`;
-  const completeKey = `tree-complete:${source.owner}/${source.repo}`;
+  const key = `tree:${source.owner}/${source.repo}:${branch}:`;
+  const completeKey = `tree-complete:${source.owner}/${source.repo}:${branch}`;
   const hit = cache?.get<GHTreeItem[]>(key);
   if (hit !== undefined) return { items: hit, complete: cache?.get<boolean>(completeKey) === true };
 
@@ -166,13 +166,13 @@ export async function fetchRecursiveTree(
 
 /** List all files in a directory (recursive via Git Trees API). */
 export async function fetchTree(source: SourceConfig, path?: string, env?: EngineEnv, cache?: CacheStore): Promise<GHTreeItem[]> {
-  const key = `tree:${source.owner}/${source.repo}:${path ?? ''}`;
+  const branch = source.branch ?? 'main';
+  const key = `tree:${source.owner}/${source.repo}:${branch}:${path ?? ''}`;
   const hit = cache?.get<GHTreeItem[]>(key);
   if (hit !== undefined) return hit;
 
   if (!path) return (await fetchRecursiveTree(source, env, cache)).items;
 
-  const branch = source.branch ?? 'main';
   const { data } = await ghFetch<{ tree: GHTreeItem[] }>(
     `/repos/${source.owner}/${source.repo}/git/trees/${branch}?recursive=1`,
     env,

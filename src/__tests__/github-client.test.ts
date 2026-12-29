@@ -139,6 +139,28 @@ describe('fetchTree', () => {
     expect(items).toHaveLength(expected.length);
     expect(items.every((i: { path: string }) => i.path.startsWith('src/'))).toBe(true);
   });
+
+  it('isolates recursive trees, completeness, and filtered trees by branch', async () => {
+    const cache = new MemoryCacheStore();
+    const feature = { ...source, branch: 'feature' };
+    const mainTree = [{ path: 'src/main.ts', type: 'blob' }];
+    const featureTree = [{ path: 'src/feature.ts', type: 'blob' }];
+    fetchMock.mockImplementation((url: string) => mockFetchSuccess(
+      url.includes('/trees/feature?')
+        ? { tree: featureTree, truncated: true }
+        : { tree: mainTree, truncated: false },
+    ));
+
+    expect(await github.fetchRecursiveTree(source, undefined, cache)).toEqual({ items: mainTree, complete: true });
+    expect(await github.fetchRecursiveTree(feature, undefined, cache)).toEqual({ items: featureTree, complete: false });
+    expect(await github.fetchTree(feature, undefined, undefined, cache)).toEqual(featureTree);
+    expect(await github.fetchTree({ owner: source.owner, repo: source.repo }, undefined, undefined, cache)).toEqual(mainTree);
+    expect(await github.fetchTree(source, 'src', undefined, cache)).toEqual(mainTree);
+    expect(await github.fetchTree(feature, 'src', undefined, cache)).toEqual(featureTree);
+    expect(await github.fetchTree(feature, 'src', undefined, cache)).toEqual(featureTree);
+    expect(await github.fetchRecursiveTree(source, undefined, cache)).toEqual({ items: mainTree, complete: true });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
 });
 
 describe('fetchIssues', () => {

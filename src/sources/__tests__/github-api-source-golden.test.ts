@@ -346,6 +346,37 @@ describe('GitHubApiSource — parity with FileSystemSource for engine#23 fields'
     expect(requestedUrls.filter(u => u.includes('/structured-node-map'))).toEqual([expect.stringContaining('.yml?')]);
   });
 
+  it('finds a branch-specific structured node map with a shared cache', async () => {
+    const entries = new Map<string, unknown>();
+    const cache = {
+      get: <T>(key: string) => entries.get(key) as T | undefined,
+      set: <T>(key: string, value: T) => { entries.set(key, value); },
+    };
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string) => {
+      const response = respond(url);
+      if (url.includes('/git/trees/')) {
+        const tree = url.includes('/trees/feature?')
+          ? [...treeFixture.tree, { path: 'structured-node-map.yml', type: 'blob' }]
+          : treeFixture.tree;
+        return mockFetchSuccess({ tree, truncated: false });
+      }
+      return url.includes('/structured-node-map.yml?ref=feature')
+        ? mockFetchSuccess({ content: base64('nodes: []'), encoding: 'base64' })
+        : response;
+    });
+
+    const main = await new GitHubApiSource(source, 'standard', undefined, cache).getRepoData();
+    const feature = await new GitHubApiSource({ ...source, branch: 'feature' }, 'standard', undefined, cache).getRepoData();
+
+    expect(main.structuredNodeMapRaw).toBeNull();
+    expect(feature.structuredNodeMapRaw).toBe('nodes: []');
+    expect(requestedUrls.filter(u => u.includes('/git/trees/'))).toHaveLength(2);
+    expect(requestedUrls.filter(u => u.includes('/structured-node-map'))).toEqual([
+      expect.stringContaining('/structured-node-map.yml?ref=feature'),
+    ]);
+  });
+
   it('requests commits capped at 50 (bumped from the old 30)', async () => {
     const apiSource = new GitHubApiSource(source, 'full');
     await apiSource.getRepoData();
