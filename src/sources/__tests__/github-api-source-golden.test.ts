@@ -166,6 +166,52 @@ describe('GitHubApiSource — parity with FileSystemSource for engine#23 fields'
     });
   });
 
+  it('downloads the recursive tree once and derives subtrees from it', async () => {
+    const data = await new GitHubApiSource(source, 'full').getRepoData();
+
+    expect(requestedUrls.filter(u => u.includes('/git/trees/'))).toHaveLength(1);
+    expect(Object.keys(data.authoredContent)).toEqual(['content/alpha.md', 'content/beta.md']);
+    expect(Object.keys(data.contentModel?.files ?? {})).toEqual(['entities/thing.yaml', 'schema.yaml']);
+  });
+
+  it('requests pulls, tree and the structured node map without waiting for issues', async () => {
+    const respond = fetchMock.getMockImplementation()!;
+    let releaseIssues = () => {};
+    const gate = new Promise<void>(resolve => { releaseIssues = resolve; });
+    fetchMock.mockImplementation((url: string) =>
+      url.includes('/issues?') ? gate.then(() => respond(url)) : respond(url));
+
+    const load = new GitHubApiSource(source, 'standard').getRepoData();
+    try {
+      await vi.waitFor(() => {
+        for (const path of ['/pulls?', '/git/trees/', '/structured-node-map.yaml', '/.github/CODEOWNERS']) {
+          expect(requestedUrls.some(u => u.includes(path))).toBe(true);
+        }
+      });
+    } finally {
+      releaseIssues();
+      await load;
+    }
+  });
+
+  it('retries the tree for subtrees when the first tree request fails', async () => {
+    const respond = fetchMock.getMockImplementation()!;
+    let failed = false;
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes('/git/trees/') && !failed) {
+        failed = true;
+        return mockFetchNotFound();
+      }
+      return respond(url);
+    });
+
+    const data = await new GitHubApiSource(source, 'standard').getRepoData();
+
+    expect(data.tree).toEqual([]);
+    expect(Object.keys(data.authoredContent)).toEqual(['content/alpha.md', 'content/beta.md']);
+    expect(data.contentModel).not.toBeNull();
+  });
+
   it('requests commits capped at 50 (bumped from the old 30)', async () => {
     const apiSource = new GitHubApiSource(source, 'full');
     await apiSource.getRepoData();
