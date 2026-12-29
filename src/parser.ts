@@ -547,6 +547,21 @@ const SKIP_FILES = new Set(['package-lock.json', '.gitignore', '.eslintrc.json']
 export interface FileTreeOptions {
   /** Repository-relative directory depth. Defaults to the legacy two-level grouping. */
   maxDirectoryDepth?: number;
+  /**
+   * Repository-relative directories (for example `packages/app`) that directory
+   * depth is counted from, so a relocated project keeps the grouping it had at
+   * the repository root. Paths outside these roots are unaffected; node ids and
+   * paths stay repository-relative. The longest matching root wins.
+   */
+  groupingRoots?: string[];
+}
+
+function assertGroupingRoots(roots: string[]): void {
+  for (const root of roots) {
+    if (root.includes('\\') || root.split('/').some(part => part === '' || part.startsWith('.'))) {
+      throw new RangeError(`groupingRoots entries must be repository-relative directories: "${root}"`);
+    }
+  }
 }
 
 /** Build nodes from the file tree: repo root + directories + key files. */
@@ -557,6 +572,16 @@ export function treeToNodes(
   if (!Number.isSafeInteger(maxDepth) || maxDepth < 1) {
     throw new RangeError('maxDirectoryDepth must be a positive safe integer');
   }
+  const groupingRoots = options.groupingRoots ?? [];
+  assertGroupingRoots(groupingRoots);
+  const roots = [...groupingRoots].sort((a, b) => b.length - a.length);
+  const rootOf = (path: string) => roots.find(root => path.startsWith(`${root}/`));
+  const groupOf = (path: string): string => {
+    const parts = path.split('/');
+    const root = rootOf(path);
+    const base = root ? root.split('/').length : 0;
+    return parts.slice(0, Math.min(base + maxDepth, parts.length - 1)).join('/');
+  };
   const nodes: KBNode[] = [];
   const dirs = new Map<string, GHTreeItem[]>();
   const excludeSet = new Set(excludePaths ?? []);
@@ -568,14 +593,18 @@ export function treeToNodes(
     if (excludeSet.has(parts[0]!)) continue; // skip authored content dirs
     if (item.type === 'tree') continue;
 
-    const dirPath = parts.slice(0, Math.min(maxDepth, parts.length - 1)).join('/');
+    const dirPath = groupOf(item.path);
     if (dirPath) {
       // Deeper grouping also emits real ancestors so containment has no dangling parents.
-      if (maxDepth > 2) {
-        for (let depth = 1; depth < dirPath.split('/').length; depth++) {
-          const ancestor = parts.slice(0, depth).join('/');
-          if (!dirs.has(ancestor)) dirs.set(ancestor, []);
-        }
+      // A grouping root stands in for the repository root, so it and its ancestors
+      // are always emitted; below it, grouping behaves as it does at the top level.
+      const root = rootOf(item.path);
+      const ancestorDepth = maxDepth > 2
+        ? dirPath.split('/').length - 1
+        : root ? Math.min(root.split('/').length, dirPath.split('/').length - 1) : 0;
+      for (let depth = 1; depth <= ancestorDepth; depth++) {
+        const ancestor = parts.slice(0, depth).join('/');
+        if (!dirs.has(ancestor)) dirs.set(ancestor, []);
       }
       if (!dirs.has(dirPath)) dirs.set(dirPath, []);
       dirs.get(dirPath)!.push(item);
@@ -609,6 +638,8 @@ export function treeToNodes(
     const fileList = files.slice(0, 15).map(f => `- \`${f.path}\``).join('\n');
     const content = `## ${dirPath}/\n\n${files.length} files\n\n${fileList}`;
     const html = renderSafeMarkdown(content);
+    const root = rootOf(dirPath);
+    const groupingDepth = depth - (root ? root.split('/').length : 0);
 
     nodes.push({
       id: `dir-${dirPath}`,
@@ -618,7 +649,7 @@ export function treeToNodes(
       rawContent: content,
       emoji: 'Folder',
       parent: parentId,
-      nodeType: depth === 1 ? 'parent' : 'section',
+      nodeType: groupingDepth === 1 ? 'parent' : 'section',
       connections: [],
       identity: `urn:file:${dirPath}`,
       source: { type: 'file', path: dirPath },
@@ -637,7 +668,7 @@ export function treeToNodes(
     if (!KEY_EXTENSIONS.has(ext)) continue;
     if (item.path === 'README.md') continue;
 
-    const dirPath = parts.slice(0, Math.min(maxDepth, parts.length - 1)).join('/');
+    const dirPath = groupOf(item.path);
     const parentDir = dirPath ? `dir-${dirPath}` : 'repo-root';
 
     nodes.push({

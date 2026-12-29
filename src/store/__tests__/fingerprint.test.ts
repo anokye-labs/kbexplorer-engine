@@ -61,6 +61,16 @@ describe('graph store fingerprints', () => {
       expect(explicitDefault).toEqual(before);
       expect(after.contentHash.digest).not.toBe(before.contentHash.digest);
       expect(after.variant).toContain('template-graph-derivation-v8');
+      expect(await buildProviderResultCacheKey(source, config, data, providerId, undefined, {
+        groupingRoots: [],
+      })).toEqual(before);
+      const rooted = await buildProviderResultCacheKey(source, config, data, providerId, undefined, {
+        groupingRoots: ['packages/a', 'packages/b'],
+      });
+      expect(rooted.contentHash.digest).not.toBe(before.contentHash.digest);
+      expect(await buildProviderResultCacheKey(source, config, data, providerId, undefined, {
+        groupingRoots: ['packages/b', 'packages/a'],
+      })).toEqual(rooted);
     }
     const before = await buildProviderResultCacheKey(source, config, data, 'work');
     const after = await buildProviderResultCacheKey(source, config, data, 'work', undefined, {

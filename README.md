@@ -78,6 +78,35 @@ limit attach to the deepest emitted group. It is also available through
 migration. SQLite provider caches include the grouping option and use derivation
 version `template-graph-derivation-v8` to invalidate pre-fix results.
 
+#### Keeping default grouping for a relocated project
+
+`maxDirectoryDepth` changes grouping for the whole repository. If a project
+moved from the repository root into a subdirectory, declare that directory as a
+grouping root instead:
+
+```ts
+const options = { fileTree: { groupingRoots: ['packages/template-atlas'] } };
+const { graph } = await loadKnowledgeBase(source, config, undefined, options);
+```
+
+Below a grouping root, directory depth is counted from that root, so
+`packages/template-atlas/src/components/` is grouped the way `src/components/`
+was, and its first-level directories keep the `parent` node type. Node IDs,
+identities and paths stay repository-relative. The root and its
+ancestors are emitted as directory nodes so the relocated tree stays connected
+to `repo-root`; this can also give sibling directories (for example other
+`packages/*`) a real parent where they previously had none. Other grouping is
+unchanged. When roots nest, the longest match wins. Entries are exact
+repository-relative directories with `/` separators, without leading or
+trailing slashes or dot segments; anything else throws `RangeError`. The option
+combines with `maxDirectoryDepth` and is part of the SQLite cache key.
+
+Relocation still changes some things this option does not hide: the moved
+top-level directories and files are now contained by the grouping root instead
+of `repo-root`, and prose that mentions an old path (such as `src/engine/` in a
+README or issue) no longer links to the moved directory until the text is
+updated.
+
 **Template integration / release history (#63):** PR #64 restored the graph
 relationships. At the time this note was written, Engine `0.2.1` was proposed
 in release PR #69 and had not yet been published. The release path was to merge

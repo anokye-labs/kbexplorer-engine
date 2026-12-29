@@ -44,7 +44,15 @@ export function buildProviderResultCacheKey(
     config,
     data: stableProviderData(data, providerId),
     ...(providerId === 'files' || providerId === GRAPH_STORE_PROVIDER_ID
-      ? { fileTree: { maxDirectoryDepth: fileTree?.maxDirectoryDepth ?? 2 } }
+      ? {
+          fileTree: {
+            maxDirectoryDepth: fileTree?.maxDirectoryDepth ?? 2,
+            // Omitted when unused so existing cache keys stay valid.
+            ...(fileTree?.groupingRoots?.length
+              ? { groupingRoots: [...fileTree.groupingRoots].sort() }
+              : {}),
+          },
+        }
       : {}),
   }).then(contentHash => ({
     scope: 'provider-result',
