@@ -78,17 +78,20 @@ limit attach to the deepest emitted group. It is also available through
 migration. SQLite provider caches include the grouping option and use derivation
 version `template-graph-derivation-v8` to invalidate pre-fix results.
 
-**Template integration / release status (#63):** this change is unreleased;
-the current package version on main is `0.2.0`. The proposed next patch release
-for Template is `@anokye-labs/kbexplorer-engine@0.2.1`: after merge, bump the
-package and lockfile version, tag `v0.2.1`, and run the npm publish workflow. Publication
-is not performed by this change. Template PR
-[620](https://github.com/anokye-labs/kbexplorer-template/pull/620) must then update
-its Engine dependency and lockfile (or replace its Engine SHA pin with the
-release), enable the option in each graph-loading adapter, update authored
-references and explicit connection targets to actual relocated paths, and
-regenerate its host manifest/content from the repository root. Do not fabricate
-old `src/` or `public/` tree entries or copy Engine extraction logic.
+**Template integration / release history (#63):** PR #64 restored the graph
+relationships. At the time this note was written, Engine `0.2.1` was proposed
+in release PR #69 and had not yet been published. The release path was to merge
+that PR, tag `v0.2.1`, and stage the package through the npm workflow; a
+maintainer must approve the staged package with npm 2FA before it is public.
+This paragraph records that coordination plan, not the current publication
+state. Template PR
+[620](https://github.com/anokye-labs/kbexplorer-template/pull/620) tracks
+consuming the release by updating its Engine dependency and lockfile (or
+replacing its Engine SHA pin after publication), enabling the option in each
+graph-loading adapter, updating authored references and explicit connection
+targets to actual relocated paths, and regenerating its host manifest/content
+from the repository root. Do not fabricate old `src/` or `public/` tree entries
+or copy Engine extraction logic.
 
 The focused Engine fixtures independently reproduce the two-level directory
 loss and suffix-only reference extraction, then assert four authored-to-file
