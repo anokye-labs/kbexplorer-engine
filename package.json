@@ -1,6 +1,6 @@
 {
   "name": "@anokye-labs/kbexplorer-engine",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Scaffolded kbexplorer engine package with runtime-agnostic placeholder entry points for orchestration, sources, and store integration.",
   "license": "MIT",
   "repository": {
