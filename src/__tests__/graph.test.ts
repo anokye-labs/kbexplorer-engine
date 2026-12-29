@@ -135,13 +135,19 @@ describe('buildGraph', () => {
       warn.mockRestore();
     });
 
-    it('links to the visible owner of an identity shared with a withheld node', () => {
+    it.each([
+      ['a different id', 'secret'],
+      ['the address as its id', 'kg://shared'],
+    ])('links to the visible owner of an identity shared with a withheld node that has %s', (_name, id) => {
       const nodes = [
         from('kg://shared'),
-        makeNode('secret', { identity: 'kg://shared', access: restricted }),
+        makeNode(id, { identity: 'kg://shared', access: restricted }),
         makeNode('target', { identity: 'kg://shared' }),
       ];
-      expect(edgesOf(nodes)).toEqual(['a>target']);
+      expect(buildGraph(nodes, clusters).edges).toContainEqual(
+        expect.objectContaining({ from: 'a', to: 'target', source: 'frontmatter' }),
+      );
+      expect(nodes[0]!.connections[0]!.to).toBe('target');
     });
   });
 

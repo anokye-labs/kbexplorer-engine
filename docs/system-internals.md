@@ -163,7 +163,10 @@ identity, such as `urn:content:target`. The engine, not the provider,
 resolves it: first by node id, then by `identity`, then by the address without
 its scheme and the authorities set in `config.identity`. A withheld node keeps
 its id and identity: a connection to one is dropped rather than falling back to
-another node, unless a visible node shares that identity. Missing connection
+another node, unless a visible node shares that identity. Providers never receive
+withheld authored documents, so the loader separately reserves their ids and
+identities. Other files it leaves out, and documents absent from a publication
+manifest, reserve none. Missing connection
 targets do not become edges; an address or `urn:` identity that names no node is logged with its
 source, web and file URLs excepted. Cross-provider id collisions warn; nodes remain in the array
 while the id lookup used for edge resolution is last-wins. Cluster extraction

@@ -44,7 +44,7 @@ export function buildProviderResultCacheKey(
   pathMappings?: PathMapping[],
   knownWithheldPaths?: ReadonlySet<string>,
 ): Promise<GraphStoreCacheKey> {
-  const withheldPaths = ['files', 'authored', 'authored-rich-markdown', 'structural', 'content-model', GRAPH_STORE_PROVIDER_ID]
+  const withheldPaths = ['files', 'authored', 'authored-rich-markdown', 'structural', 'content-model', 'withheld-ownership', GRAPH_STORE_PROVIDER_ID]
     .includes(providerId)
     ? [...(knownWithheldPaths ?? collectWithheldPaths(data))].sort()
     : [];

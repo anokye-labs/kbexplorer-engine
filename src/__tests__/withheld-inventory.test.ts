@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DEFAULT_CONFIG } from '../default-config';
 import { AuthoredProvider } from '../providers/authored-provider';
-import { registerProviders } from '../loader';
+import { loadKnowledgeBase, registerProviders } from '../loader';
 import { ProviderRegistry, type GraphProvider } from '../providers';
 import { ContentModelProvider } from '../providers/content-model-provider';
 import { StructuralProvider } from '../providers/structural-provider';
 import { collectNodemapData, loadNodeMap } from '../nodemap';
 import { orchestrate, orchestrateWithTransforms } from '../orchestrator';
 import { orchestrateWithProviderResultStore } from '../store/store-orchestrator';
+import { MemorySqliteByteStore } from '../store/sqlite-runtime';
 import { loadFixtureSource } from '../content-model/__tests__/fixtures';
 import { loadRepoContent } from '../parser';
 import { GitHubApiSource } from '../sources/github-api-source';
@@ -533,3 +534,43 @@ function githubFetch(files: Record<string, string | null>) {
     return new Response('', { status: 404 });
   });
 }
+
+describe('address ownership of withheld authored documents', () => {
+  const doc = (frontmatter: string, body = '') => `---\n${frontmatter}\n---\n${body}\n`;
+
+  it.each([
+    ['an identity', 'identity: kg://target', false],
+    ['a rich-Markdown id', 'id: kg://target\ndisplay: rich-markdown', false],
+    ['an identity with the store on', 'identity: kg://target', true],
+  ])('keeps %s when loading', async (_name, owned, stored) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const to = 'kg://target';
+      const data = makeData({
+        tree: [],
+        nodemapRaw: null,
+        nodemapFiles: {},
+        nodemapDirs: {},
+        authoredContent: {
+          'content/a.md': doc(`id: a\nconnections:\n  - to: ${to}\n    description: leads`),
+          'content/secret.md': doc(`title: ${secret}\n${owned}\naccess: restricted`, secret),
+          // Without the withheld owner, the address would fall back to this id.
+          'content/target.md': doc('id: target'),
+        },
+      });
+      const { graph } = await loadKnowledgeBase(
+        sourceFor(data),
+        DEFAULT_CONFIG,
+        stored ? { VITE_KB_GRAPH_STORE: 'sqlite' } : {},
+        stored ? { graphStore: { byteStore: new MemorySqliteByteStore() } } : {},
+      );
+
+      expect(graph.nodes.map(node => node.id).sort()).toEqual(['a', 'target']);
+      expect(graph.edges.filter(edge => edge.source !== 'inferred')).toEqual([]);
+      expect(JSON.stringify(graph)).not.toContain(secret);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`"a" links to "${to}"`));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});

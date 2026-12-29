@@ -139,7 +139,8 @@ function resolveAddressedConnections(
     if (!node.connections.some(needsResolving)) continue;
     node.connections = node.connections.map(conn => {
       if (!needsResolving(conn)) return conn;
-      const id = withheldIds.has(conn.to) ? undefined : resolve(conn.to);
+      // A withheld id blocks the fallbacks, not a visible owner of the same identity.
+      const id = withheldIds.has(conn.to) && !idByIdentity.get(conn.to) ? undefined : resolve(conn.to);
       if (id !== undefined && nodeMap.has(id)) return { ...conn, to: id };
       if (!EXTERNAL_SCHEME_RE.test(conn.to)) {
         console.warn(`[kbexplorer] "${node.id}" links to "${conn.to}", which is not in the graph. Skipping the edge.`);

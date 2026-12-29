@@ -28,6 +28,7 @@ import type { FileTreeOptions } from './parser';
 import { planPathMapping, type PathMapping } from './path-mapping';
 import { globToRegex } from './glob';
 import { DEFAULT_TRANSFORMS } from './transforms';
+import { WithheldOwnershipProvider } from './providers/withheld-ownership-provider';
 import { collectWithheldPaths, isWithheldPath, omitWithheldContentModel } from './withheld';
 
 /** Build + register the provider pipeline from a normalized {@link RepoData} bundle. */
@@ -100,6 +101,13 @@ function registerProvidersWithWithheldPaths(
   // provider's pure `./lib`; AuthoredProvider skips these (no double-emit).
   if (Object.keys(authoredContent).length > 0) {
     registry.register(new AuthoredRichMarkdownProvider(authoredContent, options.toLogicalPath));
+  }
+
+  const withheldContent = Object.fromEntries(
+    Object.entries(data.authoredContent).filter(([path]) => isWithheldPath(path, withheld)),
+  );
+  if (Object.keys(withheldContent).length > 0) {
+    registry.register(new WithheldOwnershipProvider(withheldContent, options.toLogicalPath));
   }
 
   const workPRs = data.pullRequests.map(pr => ({
