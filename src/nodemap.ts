@@ -236,23 +236,14 @@ async function processGlob(
   readFile: (path: string) => Promise<string | null>,
   listFiles?: (pattern: string) => Promise<string[]>,
   displayPath: (path: string) => string = path => path,
-  toPhysicalPath: (path: string) => string = path => path,
 ): Promise<KBNode[]> {
   if (!listFiles) return [];
 
-  const pattern = entry.glob!;
-  const wildcard = pattern.search(/[?*]/);
-  const slash = wildcard < 0 ? -1 : pattern.lastIndexOf('/', wildcard);
-  const logicalDirectory = slash < 0 ? '' : pattern.slice(0, slash);
-  const suffix = slash < 0 ? '' : pattern.slice(slash);
-  const physicalDirectory = logicalDirectory ? toPhysicalPath(logicalDirectory) : '';
-  const physicalPattern = logicalDirectory
-    ? `${physicalDirectory}${physicalDirectory ? suffix : suffix.slice(1)}`
-    : pattern;
-  let paths = await listFiles(physicalPattern);
+  let paths = await listFiles(entry.glob!);
 
   if (entry.exclude?.length) {
-    paths = paths.filter(p => !matchesAnyGlob(displayPath(p), entry.exclude!));
+    paths = paths.filter(p =>
+      !matchesAnyGlob(p, entry.exclude!) && !matchesAnyGlob(displayPath(p), entry.exclude!));
   }
 
   const nodes: KBNode[] = [];
@@ -298,7 +289,7 @@ async function processDirectory(
     return `${icon} ${name}${size}`;
   });
 
-  const title = entry.title ?? displayPath(dir);
+  const title = entry.title ?? displayPath(entry.directory!);
   const rawContent = `## ${title}\n\n${lines.join('\n')}`;
   const html = renderSafeMarkdown(rawContent);
 
@@ -343,25 +334,20 @@ export function resolveImportPath(
   return resolved.join('/');
 }
 
-/** Extract relative import/require paths from source code. */
-export function extractImportPaths(
-  content: string,
-  fromFile: string,
-): string[] {
-  const paths: string[] = [];
+/** Relative import/require specifiers as written in source code. */
+function extractImportSpecifiers(content: string): string[] {
+  const specifiers: string[] = [];
 
   // import ... from '...' (handles multiline destructured imports)
   for (const m of content.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)) {
     const spec = m[1]!;
-    if (spec.startsWith('.'))
-      paths.push(resolveImportPath(spec, fromFile));
+    if (spec.startsWith('.')) specifiers.push(spec);
   }
 
   // Side-effect imports: import '...'
   for (const m of content.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)) {
     const spec = m[1]!;
-    if (spec.startsWith('.'))
-      paths.push(resolveImportPath(spec, fromFile));
+    if (spec.startsWith('.')) specifiers.push(spec);
   }
 
   // CommonJS require('...')
@@ -369,11 +355,20 @@ export function extractImportPaths(
     /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
   )) {
     const spec = m[1]!;
-    if (spec.startsWith('.'))
-      paths.push(resolveImportPath(spec, fromFile));
+    if (spec.startsWith('.')) specifiers.push(spec);
   }
 
-  return [...new Set(paths)];
+  return specifiers;
+}
+
+/** Extract relative import/require paths from source code. */
+export function extractImportPaths(
+  content: string,
+  fromFile: string,
+): string[] {
+  return [...new Set(
+    extractImportSpecifiers(content).map(spec => resolveImportPath(spec, fromFile)),
+  )];
 }
 
 /** Look up a resolved import path in the path→nodeId map, trying common extensions. */
@@ -436,7 +431,15 @@ function deriveConnections(
         const fromPath = getNodePath(node);
         if (!fromPath) continue;
 
-        const imports = extractImportPaths(node.rawContent, fromPath);
+        // Resolve from the logical location first, so imports that left a moved
+        // project keep their pre-move target; fall back to the physical one.
+        const logicalFromPath = toLogicalPath(fromPath);
+        const imports = new Set(extractImportSpecifiers(node.rawContent).map(spec => {
+          const logical = resolveImportPath(spec, logicalFromPath);
+          return findNodeIdByPath(logical, pathToId)
+            ? logical
+            : resolveImportPath(spec, fromPath);
+        }));
         for (const imp of imports) {
           const targetId = findNodeIdByPath(imp, pathToId);
           if (targetId && targetId !== nodeId) {
@@ -506,6 +509,10 @@ function deriveConnections(
 export async function loadNodeMap(
   nodemapRaw: string,
   readFile: (path: string) => Promise<string | null>,
+  /**
+   * Receives each entry's glob as declared. With path mappings, it should return
+   * the physical paths whose physical or logical spelling matches.
+   */
   listFiles?: (pattern: string) => Promise<string[]>,
   listDirectory?: (
     dir: string,
@@ -531,7 +538,7 @@ export async function loadNodeMap(
     } else if (entry.files) {
       nodes = await processMerge(entry, readFile, displayPath, toPhysicalPath);
     } else if (entry.glob && entry.each === 'file') {
-      nodes = await processGlob(entry, readFile, listFiles, displayPath, toPhysicalPath);
+      nodes = await processGlob(entry, readFile, listFiles, displayPath);
     } else if (entry.directory) {
       nodes = await processDirectory(entry, listDirectory, displayPath, toPhysicalPath);
     }

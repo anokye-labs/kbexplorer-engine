@@ -26,6 +26,7 @@ import { buildProviderResultCacheKey } from './store/fingerprint';
 import type { SqliteByteStore } from './store/sqlite-runtime';
 import type { FileTreeOptions } from './parser';
 import { planPathMapping, type PathMapping } from './path-mapping';
+import { globToRegex } from './glob';
 import { DEFAULT_TRANSFORMS } from './transforms';
 
 /** Build + register the provider pipeline from a normalized {@link RepoData} bundle. */
@@ -47,12 +48,25 @@ export function registerProviders(
   if (Object.keys(data.authoredContent).length > 0 || data.nodemapRaw) {
     const inventory = data.pathMappingTree ?? data.tree;
     const toLogicalPath = options.toLogicalPath;
+    const sourceListFiles = data.listFiles;
+    // Sources list physical paths; a nodemap glob may also use the logical spelling.
+    const listFiles = toLogicalPath && sourceListFiles
+      ? async (pattern: string) => {
+        const regex = globToRegex(pattern);
+        const listed = new Set(await sourceListFiles(pattern));
+        const matched = inventory
+          .filter(item => item.type === 'blob' &&
+            (listed.has(item.path) || regex.test(toLogicalPath(item.path))))
+          .map(item => item.path);
+        return [...new Set([...matched, ...listed])];
+      }
+      : sourceListFiles;
     registry.register(new AuthoredProvider(
       data.authoredContent,
       data.nodemapRaw,
       data.nodemapFiles,
       data.nodemapDirs,
-      data.listFiles,
+      listFiles,
       toLogicalPath,
       options.toPhysicalPath,
       toLogicalPath
@@ -246,6 +260,8 @@ async function loadFromSource(
       ? {
           ...data,
           tree: data.tree.map(item => ({ ...item, path: mapping.toLogical(item.path) })),
+          // Keep the physical inventory for sources that only supply `tree`.
+          pathMappingTree: data.pathMappingTree ?? data.tree,
         }
       : data,
     {

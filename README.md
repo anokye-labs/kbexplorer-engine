@@ -135,6 +135,8 @@ passing `[]`, changes nothing.
   logical document path; if that does not identify a file, an existing target
   relative to the physical document path is used. Structural files
   relocated under `.github/` are discovered using their logical paths.
+- Nodemap `glob` and `exclude` patterns match either spelling. `imports`
+  connections resolve from the logical file location first, then the physical one.
 - `toLogicalPath(path, pathMappings)` returns the logical path; prefix it with
   `file-` when looking up a file node id.
 - File-tree entry order is preserved as supplied by the source.

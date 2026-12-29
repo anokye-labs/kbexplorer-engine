@@ -199,7 +199,7 @@ describe('pathMappings', () => {
 
     const graph = await load(data, [{ from: `${app}src`, to: 'src' }]);
 
-    expect(listedPattern).toBe(`${app}src/*.ts`);
+    expect(listedPattern).toBe('src/*.ts');
     expect(graph.nodes.find(node => node.id === 'main')?.source)
       .toEqual({ type: 'file', path: physicalMain });
     expect(graph.nodes.find(node => node.id === 'source')?.source)
@@ -247,6 +247,118 @@ describe('pathMappings', () => {
       .toEqual({ type: 'file', path: physicalMain });
     expect(graph.nodes.find(node => node.id === 'source')?.source)
       .toEqual({ type: 'file', path: physicalDirectory });
+  });
+
+  it.each([true, false])(
+    'matches logical globs across renamed files (includeFileTree: %s)',
+    async includeFileTree => {
+      const physicalMain = `${app}old-main.ts`;
+      const physicalRoot = `${app}old-root.ts`;
+      const nodemap = `nodes:
+  - id: prefixed
+    glob: src/main*.ts
+    each: file
+  - id: root
+    glob: "*.ts"
+    each: file`;
+      const source = new FileSystemSource('.', {
+        repo: 'template',
+        includeFileTree,
+        tree: [blob(physicalMain), blob(physicalRoot), blob('nodemap.yaml')],
+        readFile: async path => path === 'nodemap.yaml' ? nodemap
+          : path === physicalMain || path === physicalRoot ? 'export default 1;' : null,
+      });
+
+      const graph = await loadKnowledgeBase(DEFAULT_CONFIG, {
+        source,
+        pathMappings: [
+          { from: physicalMain, to: 'src/main.ts' },
+          { from: physicalRoot, to: 'root.ts' },
+        ],
+      });
+
+      expect(graph.nodes.find(node => node.id === 'prefixed-main')?.source)
+        .toEqual({ type: 'file', path: physicalMain });
+      expect(graph.nodes.find(node => node.id === 'root-root')?.source)
+        .toEqual({ type: 'file', path: physicalRoot });
+    },
+  );
+
+  it('honours physical and logical glob exclusions for files acquired by other entries', async () => {
+    const physical = ['kept', 'secret', 'hidden'].map(name => `${app}src/${name}.ts`);
+    const data: RepoData = {
+      ...fixture(),
+      tree: physical.map(blob),
+      authoredContent: {},
+      nodemapRaw: `nodes:
+  - id: secret
+    file: src/secret.ts
+  - id: hidden
+    file: src/hidden.ts
+  - id: each
+    glob: src/*.ts
+    each: file
+    exclude:
+      - ${app}src/secret.ts
+      - src/hidden.ts`,
+      nodemapFiles: Object.fromEntries(physical.map(path => [path, 'export default 1;'])),
+      listFiles: async () => physical,
+      readme: null,
+    };
+
+    const graph = await load(data, [{ from: `${app}src`, to: 'src' }]);
+
+    expect(graph.nodes.filter(node => node.id.startsWith('each-')).map(node => node.id))
+      .toEqual(['each-kept']);
+  });
+
+  it('titles a directory from its declared entry when only a file is mapped', async () => {
+    const physicalMain = `${app}old-main.ts`;
+    const data: RepoData = {
+      ...fixture(),
+      tree: [blob(physicalMain)],
+      authoredContent: {},
+      nodemapRaw: `nodes:
+  - id: source
+    directory: src`,
+      nodemapFiles: {},
+      nodemapDirs: { 'packages/app': [blob(physicalMain)] },
+      readme: null,
+    };
+
+    const graph = await load(data, [{ from: physicalMain, to: 'src/main.ts' }]);
+
+    expect(graph.nodes.find(node => node.id === 'source')?.title).toBe('src');
+  });
+
+  it('resolves imports from the logical source location before the physical one', async () => {
+    const physicalMain = `${app}src/main.ts`;
+    const physicalLocal = `${app}local.ts`;
+    const files = {
+      [physicalMain]: "import '../scripts/build';\nimport '../local';",
+      [physicalLocal]: 'export default 1;',
+      'scripts/build.ts': 'export default 2;',
+    };
+    const data: RepoData = {
+      ...fixture(),
+      tree: Object.keys(files).map(blob),
+      authoredContent: {},
+      nodemapRaw: `nodes:
+  - id: main
+    file: src/main.ts
+    connections: imports
+  - id: local
+    file: ${physicalLocal}
+  - id: build
+    file: scripts/build.ts`,
+      nodemapFiles: files,
+      readme: null,
+    };
+
+    const graph = await load(data, [{ from: `${app}src`, to: 'src' }]);
+
+    expect(graph.nodes.find(node => node.id === 'main')?.connections.map(c => c.to))
+      .toEqual(['build', 'local']);
   });
 
   it('acquires authored Markdown from contentPath after it is relocated', async () => {
