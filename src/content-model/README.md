@@ -4,17 +4,15 @@ A schema-driven, 5-pass graph builder that turns a **content-model source** (a s
 of YAML/JSON-LD schema files + entity files) into typed, JSON-LD-backed `KBNode`s
 on top of the open node-type foundation (F1, #148).
 
-> **The source repo is being sunset.** The real `content-model.md` + schema files
-> are **not** in this repo yet. Everything here is built against the **fixtures**
-> under `__tests__/fixtures/content-model/`, which define the contract the real
-> files are expected to honour. When no content-model source is detected the
-> pipeline is a **safe no-op** — existing graph output is byte-identical.
+The fixtures under `__tests__/fixtures/content-model/` illustrate the contract.
+When no content-model source is detected the pipeline is a safe no-op.
+See the [system internals guide](../../docs/system-internals.md) for the
+current loader and package boundaries.
 
 ## Source shape
 
 A `ContentModelSource` is a flat `{ root, files }` map (path → file contents),
-produced by `readContentModel()` in `scripts/generate-manifest.js` (build time) or
-`loadFixtureSource()` (tests). A source is considered **present** iff both
+supplied by a repository source or a caller. A source is considered **present** iff both
 `teamops.yaml` and `index/context.jsonld` exist (`hasContentModelSource`).
 
 ```
@@ -112,20 +110,11 @@ Relationships are attached as **`connections` on the source node** (with a
 derives edges from `connections`. The directed/typed `edges` array is also returned
 for unit-test assertions.
 
-## Wiring
+## Wiring and rendering
 
-- `ContentModelProvider` (`src/engine/providers/content-model-provider.ts`) wraps
-  the builder as a `GraphProvider`. It is a no-op when the source is absent and
-  registers the spine node types + bespoke viewers (`registerContentModelTypes()`)
-  before emitting nodes.
-- Registered in both `local-loader.ts` (fed `manifest.contentModel`) and
-  `remote-loader.ts` (no-op seam until a remote fetch path lands).
-- `scripts/generate-manifest.js` reads a `content-model/` directory at the repo
-  root into `manifest.contentModel` (or `null`).
-
-## Spine viewers (#164, #165)
-
-`person`, `squad`, `workstream`, `mission`, `priority`, `cycle`, `org` each have a
-bespoke viewer in `src/views/viewers/` (className-styled, SSR-safe, no pixel
-sizing). They are bound to their kinds via the viewer registry in
-`registerContentModelTypes()`; `GenericStructuredView` remains the fallback.
+[`ContentModelProvider`](../providers/content-model-provider.ts) wraps the
+builder, registers type metadata, and is wired by
+[`registerProviders`](../loader.ts) from `RepoData.contentModel`.
+The filesystem, GitHub API and manifest adapters can supply this data. Viewer
+keys describe a rendering contract; viewer components and fallback selection
+belong to consuming applications, not this package.
