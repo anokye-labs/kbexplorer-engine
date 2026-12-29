@@ -24,11 +24,14 @@ import { resolveGraphStoreOptions } from './store/config';
 import type { EngineEnv } from './env';
 import { buildProviderResultCacheKey } from './store/fingerprint';
 import type { SqliteByteStore } from './store/sqlite-runtime';
+import type { FileTreeOptions } from './parser';
 
 /** Build + register the provider pipeline from a normalized {@link RepoData} bundle. */
-export function registerProviders(registry: ProviderRegistry, data: RepoData): void {
+export function registerProviders(
+  registry: ProviderRegistry, data: RepoData, options: { fileTree?: FileTreeOptions } = {},
+): void {
   if (data.tree.length > 0) {
-    registry.register(new FilesProvider(data.tree, data.repo));
+    registry.register(new FilesProvider(data.tree, data.repo, undefined, options.fileTree));
   }
 
   if (Object.keys(data.authoredContent).length > 0 || data.nodemapRaw) {
@@ -108,6 +111,8 @@ export function registerProviders(registry: ProviderRegistry, data: RepoData): v
  * object exposing a `getRepoData()` method, whereas a {@link KBConfig} is not.
  */
 export interface LoadKnowledgeBaseOptions {
+  /** Optional file-tree grouping; omitted preserves the legacy two-level depth. */
+  fileTree?: FileTreeOptions;
   /**
    * The source to load from. When omitted, a {@link GitHubApiSource} is built
    * from `config.source`. Supply a {@link ManifestSource}, `FileSystemSource`,
@@ -124,6 +129,7 @@ export interface LoadKnowledgeBaseOptions {
 }
 
 type PositionalOptions = {
+  fileTree?: FileTreeOptions;
   importBaseUrl?: string | URL;
   graphStore?: {
     byteStore?: SqliteByteStore;
@@ -159,6 +165,7 @@ export async function loadKnowledgeBase(
   const source = options.source ?? (await defaultSourceFor(config, options.env));
 
   const positionalOptions: PositionalOptions = {};
+  if (options.fileTree !== undefined) positionalOptions.fileTree = options.fileTree;
   if (options.importBaseUrl !== undefined) positionalOptions.importBaseUrl = options.importBaseUrl;
   if (options.graphStore !== undefined) positionalOptions.graphStore = options.graphStore;
 
@@ -195,7 +202,7 @@ async function loadFromSource(
   const data = await source.getRepoData();
 
   const registry = new ProviderRegistry();
-  registerProviders(registry, data);
+  registerProviders(registry, data, options);
 
   // External providers declared in config (local-ES-module first; F5).
   if (config.providers && config.providers.length > 0) {
@@ -223,7 +230,7 @@ async function loadFromSource(
       { readme: data.readme },
       store,
       (providerId, previousContentHash) =>
-        buildProviderResultCacheKey(source, config, data, providerId, previousContentHash),
+        buildProviderResultCacheKey(source, config, data, providerId, previousContentHash, options?.fileTree),
     );
     return { graph, config };
   }

@@ -19,9 +19,16 @@ describe('browser entrypoint', () => {
       requests.push(path);
       res.setHeader('content-type', 'application/json');
       if (path.includes('/git/trees/')) {
-        res.end(JSON.stringify({ tree: [{ path: 'content/page.md', type: 'blob', sha: 'abc' }] }));
+        res.end(JSON.stringify({ tree: [
+          { path: 'content/page.md', type: 'blob', sha: 'abc' },
+          { path: 'content/plain.md', type: 'blob', sha: 'ghi' },
+          { path: 'packages/template-atlas/src/components/Card.tsx', type: 'blob', sha: 'def' },
+        ] }));
       } else if (path.includes('/contents/content/page.md')) {
         const markdown = '---\nid: twin-page\ntitle: Twin page\ndisplay: rich-markdown\n---\n# Twin page\n\n```mermaid\nA --> B\n```';
+        res.end(JSON.stringify({ content: Buffer.from(markdown).toString('base64') }));
+      } else if (path.includes('/contents/content/plain.md')) {
+        const markdown = '---\nid: plain-page\n---\nUses `packages/template-atlas/src/components/Card.tsx`.';
         res.end(JSON.stringify({ content: Buffer.from(markdown).toString('base64') }));
       } else if (path.includes('/contents/')) {
         res.statusCode = 404;
@@ -110,6 +117,17 @@ describe('browser entrypoint', () => {
     expect(JSON.stringify(graph)).toContain('Twin page');
     expect(JSON.stringify(graph)).toContain('"kind":"mermaid"');
     expect(JSON.stringify(graph)).toBe(JSON.stringify(graphFromDefault));
+
+    const grouped = await engine.loadKnowledgeBase(config, {
+      env, fileTree: { maxDirectoryDepth: 4 },
+    });
+    expect(grouped.nodes).toContainEqual(expect.objectContaining({
+      id: 'file-packages/template-atlas/src/components/Card.tsx',
+      parent: 'dir-packages/template-atlas/src/components',
+    }));
+    expect(grouped.edges).toContainEqual(expect.objectContaining({
+      from: 'plain-page', to: 'file-packages/template-atlas/src/components/Card.tsx', type: 'references',
+    }));
 
     requests.length = 0;
     await new engine.GitHubApiSource(config.source, 'summary', { VITE_GH_API_BASE: apiBase }).getRepoData();

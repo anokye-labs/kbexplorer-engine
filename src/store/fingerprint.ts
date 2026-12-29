@@ -4,7 +4,13 @@ import {
   GRAPH_STORE_CACHE_KEY_VERSION,
 } from '@anokye-labs/kbexplorer-core';
 import type { RepoData, RepoSource } from '../sources/repo-data';
+import type { FileTreeOptions } from '../parser';
 
+// v8: consume valid URL punctuation without hiding adjacent Markdown links.
+// v7: exclude parenthesized URL paths from inferred local file references.
+// v6: preserve special characters and restore root and colon-delimited references.
+// v5: parent-relative authored references resolve against their source directory.
+// v4: workspace path references and configurable file-tree depth change provider results.
 // v3: #452 — the shared defensive markdown renderer switched from escape-all to
 // an allowlist HTML sanitizer (marked → sanitize-html). Legitimate embedded HTML
 // (<details>/<summary>, <img> badges, <table>, <picture>/<source>) now renders
@@ -17,7 +23,7 @@ import type { RepoData, RepoSource } from '../sources/repo-data';
 // changed derived content HTML for the same inputs, and authored docs now
 // derive an `access` label from frontmatter. Persisted v1 provider results
 // would replay pre-sanitizer HTML and unlabeled nodes, so they must miss.
-export const GRAPH_STORE_DERIVATION_VERSION = 'template-graph-derivation-v3';
+export const GRAPH_STORE_DERIVATION_VERSION = 'template-graph-derivation-v8';
 export const GRAPH_STORE_PROVIDER_ID = 'provider-pipeline';
 
 export function buildProviderResultCacheKey(
@@ -26,6 +32,7 @@ export function buildProviderResultCacheKey(
   data: RepoData,
   providerId: string = GRAPH_STORE_PROVIDER_ID,
   previousContentHash?: ContentHash,
+  fileTree?: FileTreeOptions,
 ): Promise<GraphStoreCacheKey> {
   return contentHashFor({
     apiVersion: GRAPH_STORE_API_VERSION,
@@ -36,6 +43,9 @@ export function buildProviderResultCacheKey(
     previousContentHash,
     config,
     data: stableProviderData(data, providerId),
+    ...(providerId === 'files' || providerId === GRAPH_STORE_PROVIDER_ID
+      ? { fileTree: { maxDirectoryDepth: fileTree?.maxDirectoryDepth ?? 2 } }
+      : {}),
   }).then(contentHash => ({
     scope: 'provider-result',
     providerId,
