@@ -430,6 +430,33 @@ export function issueToNode(issue: GHIssue, options: IssueToNodeOptions = {}): K
 }
 
 /** Split a markdown file into parent + section nodes at ## headings. */
+function containsDirectoryPathMention(text: string, path: string): boolean {
+  const normalized = path.toLowerCase().replace(/\/+$/, '');
+  if (!normalized) return false;
+  let start = 0;
+  while ((start = text.indexOf(normalized, start)) !== -1) {
+    const before = text[start - 1];
+    const after = text[start + normalized.length];
+    const isPathChar = (value: string | undefined) =>
+      value !== undefined && /[\p{L}\p{N}_.-]/u.test(value);
+    if (!isPathChar(before) && (after === '/' || !isPathChar(after))) return true;
+    start += 1;
+  }
+  return false;
+}
+
+/** Match logical and physical spellings of a real file-tree directory node. */
+export function directoryPathMentioned(
+  text: string,
+  node: KBNode,
+  toPhysicalPath?: (path: string) => string,
+): boolean {
+  if (!node.id.startsWith('dir-') || node.source.type !== 'file') return false;
+  const logical = node.source.path;
+  const physical = toPhysicalPath?.(logical);
+  return [logical, physical].some(path => path !== undefined && containsDirectoryPathMention(text.toLowerCase(), path));
+}
+
 export function splitIntoSections(
   parentId: string,
   parentTitle: string,
@@ -438,6 +465,7 @@ export function splitIntoSections(
   emoji: string,
   source: KBNode['source'],
   allNodes: KBNode[],
+  toPhysicalPath?: (path: string) => string,
 ): KBNode[] {
   const lines = rawContent.split('\n');
   const sections: { title: string; lines: string[] }[] = [];
@@ -524,7 +552,11 @@ export function splitIntoSections(
     for (const n of allNodes) {
       if (n.source.type === 'file') {
         const dirName = n.title.replace(/\/$/, '').toLowerCase();
-        if (sLower.includes(`${dirName}/`) || sLower.includes(`\`${dirName}\``)) {
+        if (
+          sLower.includes(`${dirName}/`)
+          || sLower.includes(`\`${dirName}\``)
+          || directoryPathMentioned(sectionBody, n, toPhysicalPath)
+        ) {
           sectionNode.connections.push({ to: n.id, type: 'references', description: `References ${n.title}`, source: 'inferred' });
         }
       }

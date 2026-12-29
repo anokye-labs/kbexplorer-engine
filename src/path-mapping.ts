@@ -87,9 +87,10 @@ function canonicalConnections(
   for (const connection of connections) {
     const { physical, logical, to, rewritten } = translateTarget(connection.to, toLogical, fileTreeIds);
     // Two spellings of one target collapse into one edge, as they did before the move.
-    const earlier = seen.get(to);
+    const key = `${to}\u0000${connection.type ?? 'references'}\u0000${connection.relation ?? ''}`;
+    const earlier = seen.get(key);
     if (earlier !== undefined && (earlier || rewritten) && connection.source !== 'frontmatter') continue;
-    seen.set(to, rewritten || earlier === true);
+    seen.set(key, rewritten || earlier === true);
     result.push(rewritten
       ? {
           ...connection,
@@ -107,6 +108,8 @@ export interface PathMappingPlan {
   /** The file tree rewritten to logical paths. */
   tree: GHTreeItem[];
   toLogical: Translate;
+  /** Resolve a logical file or directory path back to its physical repository path. */
+  toPhysical: Translate;
   /** Final transform: logical references and identities, physical source paths. */
   transform: GraphTransform;
 }
@@ -122,16 +125,19 @@ export function planPathMapping(
   const reverse = translator(mappings.map(m => [m.to, m.from]));
 
   const physicalFiles = new Map<string, string>();
+  const physicalFilePaths = new Set<string>();
   const physicalDirs = new Set<string>();
   for (const item of tree) {
     const logical = toLogical(item.path);
     if (item.type === 'blob') {
+      physicalFilePaths.add(item.path);
       const other = physicalFiles.get(logical);
       if (other !== undefined && other !== item.path) {
         throw new Error(`pathMappings collision: "${other}" and "${item.path}" both map to "${logical}"`);
       }
       physicalFiles.set(logical, item.path);
     }
+    if (item.type === 'tree') physicalDirs.add(item.path);
     const parts = item.path.split('/');
     for (let i = 1; i < parts.length; i++) physicalDirs.add(parts.slice(0, i).join('/'));
   }
@@ -155,6 +161,7 @@ export function planPathMapping(
   return {
     tree: sortLike(tree, tree.map(item => ({ ...item, path: toLogical(item.path) }))),
     toLogical,
+    toPhysical: physicalPath,
     transform: {
       name: 'path-mapping',
       apply(nodes: KBNode[]) {
@@ -175,7 +182,7 @@ export function planPathMapping(
               if (
                 logical !== sourcePath
                 && node.identity === `urn:file:${sourcePath}`
-                && (fileTreeIds.has(`file-${logical}`) || fileTreeIds.has(`dir-${logical}`))
+                && (physicalFilePaths.has(sourcePath) || physicalDirs.has(sourcePath))
               ) {
                 node.identity = `urn:file:${logical}`;
               }

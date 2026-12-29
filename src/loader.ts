@@ -217,6 +217,10 @@ async function loadFromSource(
 
   const mapping = planPathMapping(options?.pathMappings, data.tree);
   const transforms = mapping ? [...DEFAULT_TRANSFORMS, mapping.transform] : DEFAULT_TRANSFORMS;
+  const transformContext = {
+    readme: data.readme,
+    ...(mapping ? { toPhysicalPath: mapping.toPhysical } : {}),
+  };
 
   const registry = new ProviderRegistry();
   registerProviders(
@@ -251,7 +255,7 @@ async function loadFromSource(
     const graph = await orchestrateWithProviderResultStore(
       registry,
       config,
-      { readme: data.readme },
+      transformContext,
       store,
       (providerId, previousContentHash) =>
         buildProviderResultCacheKey(
@@ -262,6 +266,6 @@ async function loadFromSource(
     return { graph, config };
   }
 
-  const graph = await orchestrateWithTransforms(registry, config, { readme: data.readme }, transforms);
+  const graph = await orchestrateWithTransforms(registry, config, transformContext, transforms);
   return { graph, config };
 }

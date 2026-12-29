@@ -18,6 +18,7 @@ const movedPaths = [
   'src/App.tsx',
   'src/main.tsx',
   'src/notes.md',
+  'src/helper.js',
   'src/engine/graph.ts',
   'src/views/reading/View.tsx',
 ];
@@ -48,6 +49,15 @@ See [the view](../${spelling}src/views/reading/View.tsx).`,
     file: ${at('src/App.tsx')}
   - id: notes
     file: ${at('src/notes.md')}
+  - id: script
+    file: ${at('src/helper.js')}
+  - id: multi
+    file: ${at('src/main.tsx')}
+    connections:
+      - to: file-${at('src/App.tsx')}
+        type: imports
+      - to: file-${at('src/App.tsx')}
+        type: references
   - id: engine
     directory: ${at('src/engine')}
 `,
@@ -55,6 +65,7 @@ See [the view](../${spelling}src/views/reading/View.tsx).`,
       [at('src/main.tsx')]: "import App from './App';",
       [at('src/App.tsx')]: 'export default 1;',
       [at('src/notes.md')]: '# Notes\\n\\nDocument.',
+      [at('src/helper.js')]: 'export const helper = true;',
     },
     nodemapDirs: { [at('src/engine')]: [{ path: at('src/engine/graph.ts'), type: 'blob' }] },
     listFiles: async () => [],
@@ -62,7 +73,7 @@ See [the view](../${spelling}src/views/reading/View.tsx).`,
     structuralFiles: { [at('src/tools/action.yml')]: 'name: Tool' },
     structuredNodeMapRaw: null,
     contentModel: null,
-    readme: `Start at [main](${spelling}src/main.tsx).`,
+    readme: `Start at [main](${spelling}src/main.tsx). See \`${spelling}src/engine\`.`,
   };
 }
 
@@ -119,6 +130,47 @@ Child.`;
 
     expect(graph.nodes.find(n => n.id === 'child')?.parent).toBe('dir-src');
     expect(graph.edges).toContainEqual(expect.objectContaining({ from: 'dir-src', to: 'child' }));
+  });
+
+  it('infers directory references from physical paths without rewriting authored text', async () => {
+    const data = fixture(app);
+    const relocatedMappings = mappings.map(mapping =>
+      mapping.from === `${app}src` ? { ...mapping, to: 'logical-src' } : mapping);
+    data.issues = [{
+      number: 7,
+      title: 'Relocated source',
+      body: `## Paths\n\nSee \`${app}src/engine\`.\n\n## Details\n\nMore information.`,
+      state: 'open',
+      labels: [],
+      html_url: '',
+      created_at: '',
+      updated_at: '',
+    }];
+    const graph = await load(data, relocatedMappings);
+    const readme = graph.nodes.find(node => node.id === 'readme');
+    const issueSection = graph.nodes.find(node => node.id === 'issue-7/paths');
+
+    expect(readme?.rawContent).toContain(`\`${app}src/engine\``);
+    expect(readme?.connections).toContainEqual(expect.objectContaining({ to: 'dir-logical-src/engine' }));
+    expect(graph.edges).toContainEqual(expect.objectContaining({
+      from: 'readme',
+      to: 'dir-logical-src/engine',
+      type: 'references',
+    }));
+    expect(issueSection?.connections).toContainEqual(expect.objectContaining({
+      to: 'dir-logical-src/engine',
+      type: 'references',
+    }));
+  });
+
+  it('preserves distinct edge types when both targets are mapped to one file', async () => {
+    const graph = await load(fixture(app), mappings);
+    const multi = graph.nodes.find(node => node.id === 'multi');
+
+    expect(multi?.connections.filter(connection => connection.to === 'file-src/App.tsx').map(connection => connection.type))
+      .toEqual(['imports', 'references']);
+    expect(graph.edges.filter(edge => edge.from === 'multi' && edge.to === 'file-src/App.tsx').map(edge => edge.type))
+      .toEqual(['imports', 'references']);
   });
 
   it('preserves custom file-shaped IDs without a matching file-tree identity', async () => {
@@ -195,6 +247,10 @@ Holder.`;
     expect(source('app')).toEqual({ type: 'file', path: `${app}src/App.tsx` });
     expect(source('notes')).toEqual({ type: 'authored', file: `${app}src/notes.md` });
     expect(graph.nodes.find(node => node.id === 'notes')?.identity).toBe('urn:file:src/notes.md');
+    expect(source('script')).toEqual({ type: 'file', path: `${app}src/helper.js` });
+    expect(graph.nodes.find(node => node.id === 'script')?.identity).toBe('urn:file:src/helper.js');
+    expect(graph.nodes.filter(node => node.provider === 'files').map(node => node.id))
+      .not.toContain('file-src/helper.js');
     expect(source('gh-action-src-tools-action-yml')).toMatchObject({ ref: `${app}src/tools/action.yml` });
     const modelFiles = graph.nodes.flatMap(n => (n.sourceFile ? [n.sourceFile.path] : []));
     expect(modelFiles.length).toBeGreaterThan(0);
