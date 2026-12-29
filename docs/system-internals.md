@@ -158,7 +158,8 @@ and the loader apply them before cluster extraction and graph construction.
 node's layer, derives directed edges from connections and parent links,
 deduplicates edges, adds inferred related edges for orphans when possible, and
 computes up to 12 related nodes per node. A connection may
-name its target by address, such as `kg://target`. The engine, not the provider,
+name its target by address, such as `kg://target`, or by an exact canonical
+identity, such as `urn:content:target`. The engine, not the provider,
 resolves it: first by node id, then by `identity`, then by the address without
 its scheme and the authorities set in `config.identity`. Missing connection
 targets do not become edges; an address that names no node is logged with its

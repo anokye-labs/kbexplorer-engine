@@ -56,6 +56,7 @@ describe('buildGraph', () => {
     it.each([
       ['an identity', 'kg://docs/t', { identity: 'kg://docs/t' }, undefined],
       ['an authored identity', 'urn://x/t', { identity: 'urn://x/t' }, undefined],
+      ['a canonical authored identity', 'urn:content:target', { identity: 'urn:content:target' }, undefined],
       ['an id behind the default scheme', 'kg://target', {}, undefined],
       ['an id behind the configured scheme', 'org-kb://target', {}, { scheme: 'org-kb' }],
       ['an id behind the configured authority', 'kg://docs/target', {}, { authority: 'docs' }],
@@ -68,6 +69,30 @@ describe('buildGraph', () => {
 
     it('prefers a node whose id is the address itself', () => {
       expect(edgesOf([from('kg://target'), makeNode('target'), makeNode('kg://target')])).toContain('a>kg://target');
+    });
+
+    it('resolves a canonical identity alongside an address and a plain id', () => {
+      const nodes = [
+        makeNode('a', { connections: [conn('kg://other'), conn('urn:content:target'), conn('plain')] }),
+        makeNode('other'),
+        makeNode('target', { identity: 'urn:content:target' }),
+        makeNode('plain'),
+      ];
+      const graph = buildGraph(nodes, clusters);
+      expect(graph.edges).toEqual(expect.arrayContaining([
+        expect.objectContaining({ from: 'a', to: 'target', source: 'frontmatter' }),
+        expect.objectContaining({ from: 'a', to: 'other', source: 'frontmatter' }),
+        expect.objectContaining({ from: 'a', to: 'plain', source: 'frontmatter' }),
+      ]));
+      expect(nodes[0]!.connections.map(c => c.to)).toEqual(['other', 'target', 'plain']);
+    });
+
+    it('prefers an exact node id over a canonical identity match', () => {
+      expect(edgesOf([
+        from('urn:content:target'),
+        makeNode('target', { identity: 'urn:content:target' }),
+        makeNode('urn:content:target'),
+      ])).toContain('a>urn:content:target');
     });
 
     it.each(['kg://missing', 'other://target', 'kg://docs/target'])('reports %s, which names no node', to => {
@@ -85,9 +110,9 @@ describe('buildGraph', () => {
       warn.mockRestore();
     });
 
-    it('does not link to a withheld node', () => {
+    it.each(['kg://target', 'urn:content:target'])('does not link to a withheld node via %s', to => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      expect(edgesOf([from('kg://target'), makeNode('target', { access: { classification: 'restricted' } })])).toEqual([]);
+      expect(edgesOf([from(to), makeNode('target', { identity: to, access: { classification: 'restricted' } })])).toEqual([]);
       warn.mockRestore();
     });
   });

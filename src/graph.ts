@@ -121,9 +121,9 @@ function resolveAddressedConnections(
   };
 
   for (const node of nodes) {
-    if (!node.connections.some(conn => isAddress(conn.to) && !nodeMap.has(conn.to))) continue;
+    if (!node.connections.some(conn => (isAddress(conn.to) || idByIdentity.has(conn.to)) && !nodeMap.has(conn.to))) continue;
     node.connections = node.connections.map(conn => {
-      if (!isAddress(conn.to) || nodeMap.has(conn.to)) return conn;
+      if ((!isAddress(conn.to) && !idByIdentity.has(conn.to)) || nodeMap.has(conn.to)) return conn;
       const id = resolve(conn.to);
       if (id !== undefined) return { ...conn, to: id };
       if (!EXTERNAL_SCHEME_RE.test(conn.to)) {
