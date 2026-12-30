@@ -127,6 +127,7 @@ function omitWithheldDocuments(data: RepoData): RepoData {
     contentModel,
     tree: keepItems(data.tree),
     readme: withheld.has('README.md') ? null : data.readme,
+    ...(data.contentOrigins ? { contentOrigins: keepFiles(data.contentOrigins) } : {}),
     ...(data.nodemapFiles ? { nodemapFiles: keepFiles(data.nodemapFiles) } : {}),
     ...(data.nodemapDirs
       ? {
