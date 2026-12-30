@@ -48,6 +48,14 @@
  * which is out of this issue's scope: see the issue's "non-goals").
  */
 import { isDocumentWithheld } from '../parser';
+import {
+  applySiteAccess,
+  omitSiteAccess,
+  parseSiteAccessFromConfig,
+  resolveSiteAudience,
+  SITE_CONTENT_KINDS,
+  type SiteAccessPolicy,
+} from '../site-access';
 import type { RepoData, RepoPullRequest, RepoSource } from './repo-data';
 import type { RepoManifest } from './repo-manifest';
 
@@ -67,9 +75,17 @@ export interface BuildManifestOptions {
    * Keep documents whose access label withholds them. Off by default: a manifest
    * is usually bundled into a site, where anyone who can load the page can read
    * all of it, including text the graph hides (#65). Turn it on only when
-   * everyone who can load the site may read every file.
+   * everyone who can load the site may read every file. It also turns off the
+   * site's access rules.
    */
   includeWithheld?: boolean;
+  /**
+   * Whether anyone can open the repository on GitHub, for sites with access
+   * rules. Defaults to what the repository metadata says. When neither is known
+   * the repository counts as private, and only what a rule opens to `everyone`
+   * is kept.
+   */
+  repositoryIsPublic?: boolean;
 }
 
 /**
@@ -111,6 +127,31 @@ function omitWithheldDocuments(data: RepoData): RepoData {
   };
 }
 
+/** Keep only what the site's rules let everyone read, and report what that changed. */
+function applyRulesForEveryone(data: RepoData, policy: SiteAccessPolicy, isPublic: boolean | undefined): RepoData {
+  const result = applySiteAccess(data, policy, { canReadOnGitHub: isPublic === true });
+  if (isPublic === undefined) {
+    console.warn('[kbexplorer] Can\'t tell whether this repository is public, so only content open to everyone is kept.');
+  }
+  if (result.omittedPaths.size > 0 || result.omittedKinds.length > 0) {
+    const files = result.omittedPaths.size;
+    const parts = [...(files > 0 ? [`${files} file${files === 1 ? '' : 's'}`] : []), ...result.omittedKinds];
+    console.warn(`[kbexplorer] Access rules left out: ${parts.join(', ')}.`);
+  }
+  for (const path of result.labeledPaths) {
+    console.warn(`[kbexplorer] ${path}: left out because of its access label. Write a rule for it and remove the label.`);
+  }
+  if (isPublic !== true) {
+    const opened = SITE_CONTENT_KINDS.filter(kind => resolveSiteAudience(policy, kind) === 'everyone');
+    const files = Object.keys(result.data.authoredContent);
+    console.warn(
+      `[kbexplorer] Open to everyone although the repository isn't known to be public: ${
+        [...opened, ...files].join(', ') || 'nothing'}.`,
+    );
+  }
+  return result.data;
+}
+
 /** Drop the `RepoPullRequest`-only `user`/`assignees` fields the `RepoManifest` shape doesn't carry. */
 function toManifestPullRequest(pr: RepoPullRequest): RepoManifest['pullRequests'][number] {
   const mapped: RepoManifest['pullRequests'][number] = {
@@ -135,11 +176,32 @@ export async function buildManifest(
   source: RepoSource,
   options: BuildManifestOptions = {},
 ): Promise<RepoManifest> {
+  const policy = options.includeWithheld ? null : parseSiteAccessFromConfig(options.configRaw);
   const sourceData = await source.getRepoData();
-  const data = options.includeWithheld ? sourceData : omitWithheldDocuments(sourceData);
+  // With rules in force, documents with a label are left out along with the rest below.
+  let data = options.includeWithheld || policy ? sourceData : omitWithheldDocuments(sourceData);
+
+  if (options.augmentFrom) {
+    const live = await options.augmentFrom.getRepoData();
+    data = {
+      ...data,
+      issues: live.issues,
+      pullRequests: live.pullRequests,
+      commits: live.commits,
+      repoMetadata: live.repoMetadata ?? data.repoMetadata,
+      branches: live.branches.length > 0 ? live.branches : data.branches,
+      releases: live.releases.length > 0 ? live.releases : data.releases,
+    };
+  }
+
+  if (policy) {
+    const isPrivate = data.repoMetadata?.private;
+    const isPublic = options.repositoryIsPublic ?? (typeof isPrivate === 'boolean' ? !isPrivate : undefined);
+    data = applyRulesForEveryone(data, policy, isPublic);
+  }
 
   const manifest: RepoManifest = {
-    configRaw: options.configRaw ?? null,
+    configRaw: policy && options.configRaw ? omitSiteAccess(options.configRaw) : options.configRaw ?? null,
     authoredContent: data.authoredContent,
     tree: data.tree,
     readme: data.readme,
@@ -164,16 +226,6 @@ export async function buildManifest(
   if (Object.keys(data.structuralFiles).length > 0) manifest.structuralFiles = data.structuralFiles;
   if (data.contentModel) manifest.contentModel = data.contentModel;
   if (data.themeFileRaw) manifest.themeFileRaw = data.themeFileRaw;
-
-  if (options.augmentFrom) {
-    const live = await options.augmentFrom.getRepoData();
-    manifest.issues = live.issues;
-    manifest.pullRequests = live.pullRequests.map(toManifestPullRequest);
-    manifest.commits = live.commits;
-    if (live.repoMetadata !== null) manifest.repoMetadata = live.repoMetadata;
-    if (live.branches.length > 0) manifest.branches = live.branches;
-    if (live.releases.length > 0) manifest.releases = live.releases;
-  }
 
   return manifest;
 }

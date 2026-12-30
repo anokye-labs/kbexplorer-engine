@@ -150,6 +150,30 @@ export function readDocumentAccessLabel(path: string, raw: string): KBAccessLabe
   return label;
 }
 
+/**
+ * What a Markdown file's own access label says, for sites with access rules.
+ * Unlike {@link readDocumentAccessLabel}, a label that can't be read is reported
+ * as such, including one in frontmatter that isn't valid YAML.
+ */
+export function readAccessLabelState(path: string, raw: string): 'none' | 'public' | 'labeled' | 'unreadable' {
+  if (!/\.(?:md|mdx|markdown)$/i.test(path)) return 'none';
+  const frontmatter = `${raw.replace(/^\uFEFF/, '')}\n`.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)?.[1];
+  if (frontmatter === undefined) return 'none';
+  let access: unknown;
+  try {
+    access = (yaml.parse(frontmatter) as Record<string, unknown> | null)?.access;
+  } catch {
+    return /^["']?access["']?\s*:/m.test(frontmatter) ? 'unreadable' : 'none';
+  }
+  if (access === undefined || access === null || access === '') return 'none';
+  const label = parseAccessLabel(access) ?? coerceAccessLabel(access);
+  if (!label) return 'unreadable';
+  const isPublic = (value: string | undefined) => value === undefined || value.trim().toLowerCase() === 'public';
+  return isPublic(label.classification) && isPublic(label.visibility) && !label.labels?.length
+    ? 'public'
+    : 'labeled';
+}
+
 /** True when a file is Markdown and its access label withholds it. */
 export function isDocumentWithheld(path: string, raw: string): boolean {
   return /\.(?:md|mdx|markdown)$/i.test(path) && isLabelWithheld(readDocumentAccessLabel(path, raw));

@@ -118,6 +118,25 @@ export type { RepoCoords, ValidationResult, SourceEditHandoff } from './source-e
 // -- access.ts ----------------------------------------------------------------
 export { isAccessWithheld, filterAccessWithheld, parseAccessLabel } from './access';
 
+// -- site-access.ts -------------------------------------------------------------
+export {
+  parseSiteAccess,
+  parseSiteAccessFromConfig,
+  resolveSiteAudience,
+  canSee,
+  applySiteAccess,
+  SITE_AUDIENCES,
+  SITE_CONTENT_KINDS,
+} from './site-access';
+export type {
+  SiteAccessPolicy,
+  SiteAccessResult,
+  SiteAccessRule,
+  SiteAudience,
+  SiteContentKind,
+  SiteReader,
+} from './site-access';
+
 // -- transforms.ts --------------------------------------------------------------
 export {
   readmeTransform,

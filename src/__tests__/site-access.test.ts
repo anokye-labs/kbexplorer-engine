@@ -1,0 +1,287 @@
+/**
+ * Site access rules (anokye-labs/kbexplorer#168): how they are read, which rule
+ * wins, and what a built manifest and a loaded graph hold as a result.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { KBConfig } from '@anokye-labs/kbexplorer-core';
+import { DEFAULT_CONFIG } from '../default-config';
+import { loadKnowledgeBase } from '../loader';
+import {
+  canSee,
+  parseSiteAccess,
+  parseSiteAccessFromConfig,
+  resolveSiteAudience,
+  type SiteAudience,
+} from '../site-access';
+import { buildManifest, type BuildManifestOptions } from '../sources/build-manifest';
+import { ManifestSource } from '../sources/manifest-source';
+import type { RepoData, RepoSource } from '../sources/repo-data';
+
+const SECRET = 'PHRASE-THAT-MUST-NOT-SHIP';
+const EXAMPLE = `title: Demo # keep me
+access:
+  default: github
+  rules:
+    - what: [docs, releases]
+      who: everyone
+    - what: [issues, pull-requests, commits, branches]
+      who: collaborators
+    - path: content/internal/**
+      who: collaborators
+`;
+
+const doc = (id: string, body: string, frontmatter = '') =>
+  `---\nid: ${id}\ntitle: ${id}\ncluster: docs\n${frontmatter}---\n\n${body}\n`;
+const blob = (path: string) => ({ path, type: 'blob' as const });
+const folder = (path: string) => ({ path, type: 'tree' as const });
+
+function repoData(isPrivate: boolean | null, overrides: Partial<RepoData> = {}): RepoData {
+  const issue = {
+    number: 7, title: `Issue ${SECRET}`, body: SECRET, state: 'open', labels: [],
+    html_url: 'https://github.com/acme/demo/issues/7', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  };
+  return {
+    repo: 'acme/demo',
+    tree: [
+      folder('content'), blob('content/open.md'), folder('content/internal'), blob('content/internal/plan.md'),
+      folder('src'), blob('src/app.ts'), blob('README.md'),
+    ],
+    authoredContent: {
+      'content/open.md': doc('open', 'Public text.'),
+      'content/internal/plan.md': doc('plan', SECRET),
+    },
+    nodemapRaw: null,
+    listFiles: async () => [],
+    issues: [issue] as RepoData['issues'],
+    pullRequests: [{ ...issue, number: 8, head_branch: 'secret-branch' }],
+    commits: [{ sha: 'abc1234', commit: { message: SECRET, author: { name: 'A', date: '2026-01-01T00:00:00Z' } }, html_url: '' }] as RepoData['commits'],
+    branches: [{ name: 'secret-branch', protected: false }],
+    repoMetadata: isPrivate === null ? null : {
+      name: 'demo', description: '', html_url: 'https://github.com/acme/demo', homepage: '', default_branch: 'main',
+      stargazers_count: 0, forks_count: 0, private: isPrivate, topics: [], primary_language: '', languages: [],
+      owner: { login: 'acme', avatar_url: '' },
+    },
+    releases: [{ tag_name: 'v1' }] as RepoData['releases'],
+    structuralFiles: { '.github/workflows/ci.yml': 'on: push' },
+    structuredNodeMapRaw: 'nodes: []',
+    contentModel: { root: 'content-model', files: { 'teams/a.yaml': 'id: a' } },
+    readme: '# Demo\n',
+    ...overrides,
+  };
+}
+
+const sourceOf = (data: RepoData) => ({ getRepoData: async () => data }) as unknown as RepoSource;
+const build = (data: RepoData, options: BuildManifestOptions = {}) =>
+  buildManifest(sourceOf(data), { configRaw: EXAMPLE, generatedAt: 'now', ...options });
+const withRules = (yamlLines: string[]) => ['access:', ...yamlLines.map(line => `  ${line}`)].join('\n');
+
+let warn: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => warn.mockRestore());
+const warnings = () => warn.mock.calls.flat().join('\n');
+
+describe('reading the rules', () => {
+  it.each([undefined, null, {}, { redactionBoundary: 'withhold' }])('%j sets no rules', access => {
+    expect(parseSiteAccess(access)).toBeNull();
+  });
+
+  it('defaults to GitHub and accepts a single kind and path variants', () => {
+    expect(parseSiteAccess({ rules: [{ what: 'issues', who: 'nobody' }, { path: './notes/', who: 'everyone' }] })).toEqual({
+      default: 'github',
+      rules: [{ what: ['issues'], who: 'nobody' }, { path: 'notes/**', who: 'everyone' }],
+    });
+    expect(parseSiteAccess({ default: 'nobody' })).toEqual({ default: 'nobody', rules: [] });
+  });
+
+  it.each([
+    ['private', 'mapping'],
+    [['a'], 'mapping'],
+    [{ rule: [] }, 'unknown key "rule"'],
+    [{ default: 'public' }, '"default"'],
+    [{ rules: { what: 'docs' } }, 'list'],
+    [{ rules: ['docs'] }, 'rule 1'],
+    [{ rules: [{ what: 'docs' }] }, 'rule 1 "who"'],
+    [{ rules: [{ what: 'docs', who: 'github' }, { what: 'issue', who: 'nobody' }] }, 'rule 2 "what"'],
+    [{ rules: [{ what: [], who: 'nobody' }] }, 'at least one'],
+    [{ rules: [{ who: 'nobody' }] }, 'needs "what" or "path"'],
+    [{ rules: [{ path: '/', who: 'nobody' }] }, '"path"'],
+    [{ rules: [{ path: 5, who: 'nobody' }] }, '"path"'],
+    [{ rules: [{ what: 'issues', path: 'a/**', who: 'nobody' }] }, 'only with docs and files'],
+    [{ rules: [{ what: 'docs', whom: 'x', who: 'nobody' }] }, 'unknown key "whom"'],
+  ])('rejects %j', (access, message) => {
+    expect(() => parseSiteAccess(access)).toThrow(message);
+  });
+
+  it('stops on broken YAML only when it holds access rules', () => {
+    expect(() => parseSiteAccessFromConfig('access:\n  rules: [\n')).toThrow('config.yaml');
+    expect(parseSiteAccessFromConfig('title: [\n')).toBeNull();
+    expect(parseSiteAccessFromConfig('just text')).toBeNull();
+    expect(parseSiteAccessFromConfig(null)).toBeNull();
+  });
+});
+
+describe('deciding', () => {
+  const policy = parseSiteAccessFromConfig(EXAMPLE)!;
+
+  it('lets the last matching rule win', () => {
+    expect(resolveSiteAudience(policy, 'docs', 'content/open.md')).toBe('everyone');
+    expect(resolveSiteAudience(policy, 'docs', 'content/internal/plan.md')).toBe('collaborators');
+    expect(resolveSiteAudience(policy, 'files', 'content/internal/data.csv')).toBe('collaborators');
+    expect(resolveSiteAudience(policy, 'files', 'src/app.ts')).toBe('github');
+    expect(resolveSiteAudience(policy, 'issues')).toBe('collaborators');
+  });
+
+  it.each<[SiteAudience, boolean, boolean, boolean]>([
+    // audience, stranger to a private repository, GitHub reader, collaborator
+    ['everyone', true, true, true],
+    ['github', false, true, true],
+    ['collaborators', false, false, true],
+    ['nobody', false, false, false],
+  ])('%s', (audience, stranger, reader, collaborator) => {
+    expect(canSee(audience, { canReadOnGitHub: false })).toBe(stranger);
+    expect(canSee(audience, { canReadOnGitHub: true })).toBe(reader);
+    expect(canSee(audience, { canReadOnGitHub: true, isCollaborator: true })).toBe(collaborator);
+  });
+});
+
+describe('manifest', () => {
+  it('leaves restricted content and its names out of a public repository', async () => {
+    const manifest = await build(repoData(false));
+    const json = JSON.stringify(manifest);
+    for (const hidden of [SECRET, 'secret-branch', 'internal', 'issues/7', 'collaborators']) {
+      expect(json).not.toContain(hidden);
+    }
+    expect(Object.keys(manifest.authoredContent)).toEqual(['content/open.md']);
+    expect(manifest.tree.map(item => item.path)).toEqual(['content', 'content/open.md', 'src', 'src/app.ts', 'README.md']);
+    expect(manifest.releases).toHaveLength(1);
+    expect(manifest.repoMetadata?.name).toBe('demo');
+    expect(manifest.structuralFiles).toBeDefined();
+    expect(manifest.configRaw).toBe('title: Demo # keep me\n');
+    expect(warnings()).toContain('left out: 1 file, issues, pull-requests, commits, branches.');
+  });
+
+  it.each([['private', true], ['unknown', null]] as const)('keeps only what is open to everyone in a %s repository', async (_name, isPrivate) => {
+    const manifest = await build(repoData(isPrivate));
+    expect(Object.keys(manifest.authoredContent)).toEqual(['content/open.md']);
+    expect(manifest.readme).toBe('# Demo\n');
+    expect(manifest.releases).toHaveLength(1);
+    expect(manifest.tree.map(item => item.path)).toEqual(['content', 'content/open.md', 'README.md']);
+    expect(manifest.repoMetadata).toBeUndefined();
+    expect(manifest.structuralFiles).toBeUndefined();
+    expect(manifest.structuredNodeMapRaw).toBeUndefined();
+    expect(manifest.contentModel).toBeUndefined();
+    expect(warnings()).toContain('content/open.md');
+    expect(warnings().includes('Can\'t tell')).toBe(isPrivate === null);
+  });
+
+  it('takes the caller\'s word on whether the repository is public', async () => {
+    expect((await build(repoData(null), { repositoryIsPublic: true })).structuralFiles).toBeDefined();
+    expect((await build(repoData(false), { repositoryIsPublic: false })).structuralFiles).toBeUndefined();
+  });
+
+  it('applies the rules to augmented GitHub data', async () => {
+    const local = repoData(null, { issues: [], pullRequests: [], commits: [], branches: [], releases: [] });
+    const manifest = await build(local, { augmentFrom: sourceOf(repoData(false)) });
+    expect(JSON.stringify(manifest)).not.toContain(SECRET);
+    expect(manifest.structuralFiles).toBeDefined();
+    expect(manifest.releases).toHaveLength(1);
+  });
+
+  it('drops nodemap entries and folders that show only hidden files', async () => {
+    const nodemapRaw = [
+      'nodes:',
+      '  - { id: plan, title: Secret plan, file: docs/plan.md }',
+      '  - { id: both, files: [docs/plan.md, docs/guide.md] }',
+      '  - { id: none, files: [docs/plan.md] }',
+      '  - { id: open-glob, glob: "docs/*.md" }',
+      '  - { id: hidden-glob, glob: "vault/**" }',
+      '  - { id: hidden-dir, directory: vault/ }',
+      '  - { id: open-dir, directory: docs }',
+      '  - { id: broken }',
+      '  - text',
+    ].join('\n');
+    const data = repoData(false, {
+      nodemapRaw,
+      nodemapFiles: { 'docs/plan.md': '# Plan', 'docs/guide.md': '# Guide', 'vault/key.md': '# Key' },
+      nodemapDirs: { docs: [blob('docs/plan.md'), blob('docs/guide.md')], vault: [blob('vault/key.md')] },
+    });
+    const configRaw = withRules(['rules:', '  - { path: docs/plan.md, who: nobody }', '  - { path: vault/, who: nobody }']);
+    const manifest = await build(data, { configRaw });
+    expect(manifest.nodemapRaw).not.toMatch(/Secret plan|vault|hidden|none|broken/);
+    expect(manifest.nodemapRaw).toMatch(/both[\s\S]*open-glob[\s\S]*open-dir/);
+    expect(Object.keys(manifest.nodemapFiles!)).toEqual(['docs/guide.md']);
+    expect(manifest.nodemapDirs).toEqual({ docs: [blob('docs/guide.md')] });
+
+    for (const unreadable of ['nodes: [', 'text']) {
+      expect((await build({ ...data, nodemapRaw: unreadable }, { configRaw })).nodemapRaw).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['access: internal\n', false],
+    ['access: partner-only\n', false],
+    ['access: [restricted]\n', false],
+    ['access: { labels: [pii] }\n', false],
+    ['access: restricted\nbroken: [\n', false],
+    ['access: public\n', true],
+    ['access:\n', true],
+    ['', true],
+  ])('document label %j is shown: %s', async (label, shown) => {
+    const data = repoData(false, { authoredContent: { 'content/subject.md': doc('subject', 'Text.', label) } });
+    const manifest = await build(data);
+    expect('content/subject.md' in manifest.authoredContent).toBe(shown);
+    expect(warnings().includes('content/subject.md: left out')).toBe(!shown);
+  });
+
+  it('changes nothing without rules, or with includeWithheld', async () => {
+    const configRaw = 'title: Demo\naccess:\n  redactionBoundary: withhold\n';
+    const plain = await build(repoData(true), { configRaw });
+    expect(plain.configRaw).toBe(configRaw);
+    expect(plain.issues).toHaveLength(1);
+    expect(plain.tree).toHaveLength(7);
+    const all = await build(repoData(true), { includeWithheld: true });
+    expect(all.configRaw).toBe(EXAMPLE);
+    expect(all.pullRequests).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('fails instead of building with a rule it can\'t read', async () => {
+    await expect(build(repoData(false), { configRaw: withRules(['rules: [{ what: issues, who: staff }]']) })).rejects.toThrow('rule 1 "who"');
+  });
+});
+
+describe('graph', () => {
+  const config = { ...DEFAULT_CONFIG, access: parseSiteAccessFromConfig(EXAMPLE)! } as unknown as KBConfig;
+  const ids = async (readerIsCollaborator?: boolean) => {
+    const source = sourceOf(repoData(false, {
+      nodemapRaw: 'nodes:\n  - { id: internal, glob: "content/internal/*.md" }\n',
+      nodemapFiles: { 'content/internal/plan.md': SECRET },
+      pathMappingTree: [blob('content/internal/plan.md')],
+      listFiles: async () => ['content/internal/plan.md'],
+    }));
+    const { graph } = await loadKnowledgeBase(source, config, undefined, readerIsCollaborator === undefined ? {} : { readerIsCollaborator });
+    return graph.nodes.map(node => node.id);
+  };
+
+  it('hides collaborator content by default and shows it to a collaborator', async () => {
+    const stranger = await ids();
+    expect(stranger).toContain('open');
+    expect(stranger.some(id => /plan|issue-7|pr-8|internal/.test(id))).toBe(false);
+
+    const collaborator = await ids(true);
+    expect(collaborator).toEqual(expect.arrayContaining(['open', 'plan', 'issue-7', 'pr-8']));
+  });
+
+  it('works in the config-first form', async () => {
+    const graph = await loadKnowledgeBase(config, { source: sourceOf(repoData(false)), readerIsCollaborator: true });
+    expect(graph.nodes.some(node => node.id === 'issue-7')).toBe(true);
+  });
+
+  it('renders a filtered manifest with no trace of what was left out', async () => {
+    const manifest = await build(repoData(false));
+    const { graph } = await loadKnowledgeBase(new ManifestSource(manifest, DEFAULT_CONFIG), DEFAULT_CONFIG);
+    expect(JSON.stringify(graph)).not.toMatch(/PHRASE-THAT|issue-7|secret-branch|internal\/plan/);
+  });
+});

@@ -28,6 +28,7 @@ import { isDocumentWithheld, type FileTreeOptions } from './parser';
 import { planPathMapping, type PathMapping } from './path-mapping';
 import { globToRegex } from './glob';
 import { DEFAULT_TRANSFORMS } from './transforms';
+import { applySiteAccess, parseSiteAccess, type SiteAccessPolicy } from './site-access';
 
 /** Build + register the provider pipeline from a normalized {@link RepoData} bundle. */
 export function registerProviders(
@@ -165,6 +166,11 @@ export interface LoadKnowledgeBaseOptions {
   source?: RepoSource;
   /** Optional engine environment (e.g. GitHub API base) threaded to sources/store. */
   env?: EngineEnv;
+  /**
+   * The reader can write to the repository, so content the site's access rules
+   * keep for `collaborators` is included. Off by default.
+   */
+  readerIsCollaborator?: boolean;
   importBaseUrl?: string | URL;
   graphStore?: {
     byteStore?: SqliteByteStore;
@@ -175,6 +181,11 @@ export interface LoadKnowledgeBaseOptions {
 type PositionalOptions = {
   fileTree?: FileTreeOptions;
   pathMappings?: PathMapping[];
+  /**
+   * The reader can write to the repository, so content the site's access rules
+   * keep for `collaborators` is included. Off by default.
+   */
+  readerIsCollaborator?: boolean;
   importBaseUrl?: string | URL;
   graphStore?: {
     byteStore?: SqliteByteStore;
@@ -213,6 +224,7 @@ export async function loadKnowledgeBase(
   if (options.fileTree !== undefined) positionalOptions.fileTree = options.fileTree;
   if (options.pathMappings !== undefined) positionalOptions.pathMappings = options.pathMappings;
   if (options.importBaseUrl !== undefined) positionalOptions.importBaseUrl = options.importBaseUrl;
+  if (options.readerIsCollaborator !== undefined) positionalOptions.readerIsCollaborator = options.readerIsCollaborator;
   if (options.graphStore !== undefined) positionalOptions.graphStore = options.graphStore;
 
   const { graph } = await loadFromSource(source, config, options.env, positionalOptions);
@@ -235,6 +247,21 @@ async function defaultSourceFor(config: KBConfig, env?: EngineEnv): Promise<Repo
 }
 
 /**
+ * Apply the site's access rules to data the reader has already fetched, so
+ * "whoever GitHub lets in" is always met here.
+ */
+function filterForReader(data: RepoData, policy: SiteAccessPolicy, isCollaborator: boolean): RepoData {
+  const { data: visible, omittedPaths } = applySiteAccess(data, policy, { canReadOnGitHub: true, isCollaborator });
+  return {
+    ...visible,
+    ...(data.pathMappingTree
+      ? { pathMappingTree: data.pathMappingTree.filter(item => !omittedPaths.has(item.path)) }
+      : {}),
+    listFiles: async pattern => (await data.listFiles(pattern)).filter(path => !omittedPaths.has(path)),
+  };
+}
+
+/**
  * Core loader body (shared by both call shapes). Wires providers from the
  * source's {@link RepoData} bundle, runs external providers declared in config,
  * and executes the shared transform/store stage.
@@ -246,9 +273,13 @@ async function loadFromSource(
   options?: PositionalOptions,
 ): Promise<{ graph: KBGraph; config: KBConfig }> {
   if (options?.pathMappings) planPathMapping(options.pathMappings, []);
-  const data = await source.getRepoData(
+  const policy = parseSiteAccess(config.access);
+  const sourceData = await source.getRepoData(
     options?.pathMappings ? { pathMappings: options.pathMappings } : undefined,
   );
+  const data = policy
+    ? filterForReader(sourceData, policy, options?.readerIsCollaborator === true)
+    : sourceData;
 
   const mapping = planPathMapping(options?.pathMappings, data.pathMappingTree ?? data.tree);
   const transforms = mapping ? [...DEFAULT_TRANSFORMS, mapping.transform] : DEFAULT_TRANSFORMS;
