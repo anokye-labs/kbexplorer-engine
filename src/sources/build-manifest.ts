@@ -232,6 +232,7 @@ export async function buildManifest(
     data = {
       ...data,
       authoredContent: filesWithoutRules(data.authoredContent),
+      readme: data.readme && withoutRules(data.readme),
       structuralFiles: filesWithoutRules(data.structuralFiles),
       contentModel: data.contentModel && { ...data.contentModel, files: filesWithoutRules(data.contentModel.files) },
       ...(data.nodemapFiles ? { nodemapFiles: filesWithoutRules(data.nodemapFiles) } : {}),

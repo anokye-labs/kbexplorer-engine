@@ -417,7 +417,7 @@ export function applySiteAccess<T extends Snapshot>(
       tree: keepItems(data.tree),
       ...(data.pathMappingTree ? { pathMappingTree: keepItems(data.pathMappingTree) } : {}),
       authoredContent: keepFiles(data.authoredContent),
-      readme: isVisible('README.md') ? data.readme : null,
+      readme: data.readme !== null && isVisible('README.md') ? keepText(data.readme) : null,
       structuralFiles: keepFiles(data.structuralFiles),
       structuredNodeMapRaw,
       contentModel: data.contentModel && Object.keys(keptModelFiles).length > 0
