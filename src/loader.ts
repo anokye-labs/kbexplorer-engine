@@ -28,7 +28,7 @@ import { omitWithheldFiles, type FileTreeOptions } from './parser';
 import { planPathMapping, type PathMapping } from './path-mapping';
 import { globToRegex } from './glob';
 import { DEFAULT_TRANSFORMS } from './transforms';
-import { applySiteAccess, parseSiteAccess, type SiteAccessPolicy, type SiteConfig } from './site-access';
+import { applySiteAccess, parseSiteAccess, type SiteAccessOptions, type SiteAccessPolicy, type SiteConfig } from './site-access';
 
 /** Build + register the provider pipeline from a normalized {@link RepoData} bundle. */
 export function registerProviders(
@@ -254,10 +254,10 @@ function filterForReader(
   data: RepoData,
   policy: SiteAccessPolicy,
   isCollaborator: boolean,
-  themeFile: string | undefined,
+  options: SiteAccessOptions,
 ): RepoData {
   const { data: visible, omittedPaths } = applySiteAccess(
-    data, policy, { canReadOnGitHub: true, isCollaborator }, { themeFile },
+    data, policy, { canReadOnGitHub: true, isCollaborator }, options,
   );
   return {
     ...visible,
@@ -282,7 +282,10 @@ async function loadFromSource(
     options?.pathMappings ? { pathMappings: options.pathMappings } : undefined,
   );
   const data = policy
-    ? filterForReader(sourceData, policy, options?.readerIsCollaborator === true, config.theme?.themesFile)
+    ? filterForReader(sourceData, policy, options?.readerIsCollaborator === true, {
+      themeFile: config.theme?.themesFile,
+      pathMappings: options?.pathMappings,
+    })
     : sourceData;
 
   const mapping = planPathMapping(options?.pathMappings, data.pathMappingTree ?? data.tree);

@@ -14,6 +14,7 @@ import type { AccessConfig, KBConfig } from '@anokye-labs/kbexplorer-core';
 import yaml from 'yaml';
 import { readAccessLabel } from './access';
 import { globToRegex } from './glob';
+import { planPathMapping, type PathMapping } from './path-mapping';
 import type { GHTreeItem } from './github-types';
 import type { RepoData } from './sources/repo-data';
 
@@ -228,6 +229,16 @@ type Snapshot = Omit<RepoData, 'repo' | 'listFiles'>;
 export interface SiteAccessOptions {
   /** Repository path of the file behind `themeFileRaw`. Without it, that text is left out. */
   themeFile?: string | undefined;
+  /** The mappings the graph is loaded with. The rules and the results use physical paths. */
+  pathMappings?: PathMapping[] | undefined;
+}
+
+/** The files a map can name. With path mappings it can use either spelling. */
+interface MapFiles {
+  knownPaths: string[];
+  isVisible(path: string): boolean;
+  toLogical(path: string): string;
+  toPhysical(path: string): string;
 }
 
 export interface SiteAccessResult<T> {
@@ -264,7 +275,7 @@ function parentFolders(paths: string[]): Set<string> {
 }
 
 /** Drop nodemap entries that only point at files the reader can't see, or at none that are known. */
-function filterNodemap(raw: string, knownPaths: string[], isVisible: (path: string) => boolean): string | null {
+function filterNodemap(raw: string, files: MapFiles): string | null {
   let map: unknown;
   try {
     map = yaml.parse(raw);
@@ -272,42 +283,53 @@ function filterNodemap(raw: string, knownPaths: string[], isVisible: (path: stri
     return null;
   }
   if (!isRecord(map) || !Array.isArray(map.nodes)) return null;
-  const someVisible = (matches: (path: string) => boolean) => knownPaths.some(path => matches(path) && isVisible(path));
+  const known = new Set(files.knownPaths.map(canonicalPath));
+  const isShown = (name: string) => {
+    const path = files.toPhysical(name);
+    return known.has(canonicalPath(path)) && files.isVisible(path);
+  };
+  const someVisible = (matches: (path: string) => boolean) =>
+    files.knownPaths.some(path => matches(path) && files.isVisible(path));
+  const matcher = (glob: string) => {
+    const pattern = globToRegex(glob);
+    return (path: string) => pattern.test(path) || pattern.test(files.toLogical(path));
+  };
   let changed = false;
   const keepEntry = (entry: unknown): unknown[] => {
     if (!isRecord(entry)) return [];
-    if (typeof entry.file === 'string') return isVisible(entry.file) ? [entry] : [];
+    if (typeof entry.file === 'string') return isShown(entry.file) ? [entry] : [];
     if (Array.isArray(entry.files)) {
-      const files = entry.files.filter((path): path is string => typeof path === 'string' && isVisible(path));
-      if (files.length === entry.files.length) return files.length > 0 ? [entry] : [];
+      const shown = entry.files.filter((path): path is string => typeof path === 'string' && isShown(path));
+      if (shown.length === entry.files.length) return shown.length > 0 ? [entry] : [];
       changed = true;
-      return files.length > 0 ? [{ ...entry, files }] : [];
+      return shown.length > 0 ? [{ ...entry, files: shown }] : [];
     }
     if (typeof entry.glob === 'string') {
-      const pattern = globToRegex(entry.glob);
+      const isSelected = matcher(entry.glob);
       const exclude = (Array.isArray(entry.exclude) ? entry.exclude : [])
         .filter((item): item is string => typeof item === 'string')
-        .map(item => ({ item, pattern: globToRegex(item) }));
-      if (!someVisible(path => pattern.test(path) && !exclude.some(rule => rule.pattern.test(path)))) return [];
+        .map(item => ({ item, matches: matcher(item) }));
+      if (!someVisible(path => isSelected(path) && !exclude.some(rule => rule.matches(path)))) return [];
       // An exclusion that matches nothing visible has no effect, and can name a hidden file.
-      const kept = exclude.filter(rule => someVisible(path => rule.pattern.test(path)));
+      const kept = exclude.filter(rule => someVisible(rule.matches));
       if (kept.length === exclude.length) return [entry];
       changed = true;
       return [{ ...entry, exclude: kept.map(rule => rule.item) }];
     }
     if (typeof entry.directory === 'string') {
-      const folder = canonicalPath(entry.directory);
+      const folder = canonicalPath(files.toPhysical(entry.directory));
       return someVisible(path => folder === '' || path.startsWith(`${folder}/`)) ? [entry] : [];
     }
     return [];
   };
   const nodes = map.nodes.flatMap(keepEntry);
-  // Untouched text keeps its comments and layout.
-  return !changed && nodes.length === map.nodes.length ? raw : yaml.stringify({ ...map, nodes });
+  // Untouched text keeps its comments and layout. Otherwise only the entries stay:
+  // another key can hold a dropped one, such as a YAML anchor.
+  return !changed && nodes.length === map.nodes.length ? raw : yaml.stringify({ nodes });
 }
 
 /** Whether a structured map has a glob that selects only hidden files, or can't be read. */
-function hasHiddenGlob(raw: string, knownPaths: string[], isVisible: (path: string) => boolean): boolean {
+function hasHiddenGlob(raw: string, files: MapFiles): boolean {
   let map: unknown;
   try {
     map = yaml.parse(raw);
@@ -318,8 +340,8 @@ function hasHiddenGlob(raw: string, knownPaths: string[], isVisible: (path: stri
   return rules.flatMap(rule => (isRecord(rule) ? rule.glob : [])).some(glob => {
     if (typeof glob !== 'string') return false;
     const pattern = globToRegex(glob);
-    const selected = knownPaths.filter(path => pattern.test(path));
-    return selected.length > 0 && !selected.some(isVisible);
+    const selected = files.knownPaths.filter(path => pattern.test(path) || pattern.test(files.toLogical(path)));
+    return selected.length > 0 && !selected.some(path => files.isVisible(path));
   });
 }
 
@@ -410,19 +432,28 @@ export function applySiteAccess<T extends Snapshot>(
   // The map describes structural files and can name any other. It goes when a
   // structural file does, fetched or not, or when its text names something hidden
   // or a glob selects only hidden files.
+  const mapping = planPathMapping(options.pathMappings, data.pathMappingTree ?? data.tree);
+  const mapNames: MapFiles = {
+    knownPaths,
+    isVisible,
+    toLogical: mapping?.toLogical ?? (path => path),
+    toPhysical: mapping?.toPhysical ?? (path => path),
+  };
+  const structuredMapText = (data.structuredNodeMapRaw ?? '').toLowerCase();
   const hiddenNames = [
     ...omittedPaths,
     ...[...parentFolders([...omittedPaths])].filter(folder => !visibleFolders.has(folder)).map(folder => `${folder}/`),
   ];
   const mapNamesHidden = [...omittedPaths].some(path => /(?:^|\/)(?:\.github\/|CODEOWNERS$)/.test(path))
-    || hiddenNames.some(name => data.structuredNodeMapRaw?.includes(name))
-    || hasHiddenGlob(data.structuredNodeMapRaw ?? '', knownPaths, isVisible);
+    || hiddenNames.some(name =>
+      [name, mapNames.toLogical(name)].some(spelling => structuredMapText.includes(spelling.toLowerCase())))
+    || hasHiddenGlob(data.structuredNodeMapRaw ?? '', mapNames);
   const structuredNodeMapRaw =
     !mapNamesHidden && structuredMapNames.every(isVisible)
       ? data.structuredNodeMapRaw
       : null;
   const nodemapRaw = data.nodemapRaw !== null && nodemapNames.every(isVisible)
-    ? filterNodemap(data.nodemapRaw, knownPaths, isVisible)
+    ? filterNodemap(data.nodemapRaw, mapNames)
     : null;
   // Any other text can be a copy of either map, which would ship it unfiltered.
   const keepText = (raw: string): string | null =>
@@ -440,6 +471,9 @@ export function applySiteAccess<T extends Snapshot>(
       tree: keepItems(data.tree),
       ...(data.pathMappingTree ? { pathMappingTree: keepItems(data.pathMappingTree) } : {}),
       authoredContent: keepFiles(data.authoredContent),
+      ...(data.contentOrigins
+        ? { contentOrigins: Object.fromEntries(Object.entries(data.contentOrigins).filter(([path]) => isVisible(path))) }
+        : {}),
       readme: data.readme !== null && isVisible('README.md') ? keepText(data.readme) : null,
       structuralFiles: keepFiles(data.structuralFiles),
       structuredNodeMapRaw,

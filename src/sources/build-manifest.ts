@@ -115,13 +115,14 @@ function omitWithheldDocuments(data: RepoData): RepoData {
   console.warn(
     `[kbexplorer] Left ${withheld.size} access-restricted file${withheld.size === 1 ? '' : 's'} out of the manifest.`,
   );
-  const keepFiles = (files: Record<string, string>) =>
+  const keepFiles = <T>(files: Record<string, T>) =>
     Object.fromEntries(Object.entries(files).filter(([path]) => !withheld.has(path)));
   const keepItems = <T extends { path: string }>(items: T[]) => items.filter(({ path }) => !withheld.has(path));
 
   return {
     ...data,
     authoredContent: keepFiles(data.authoredContent),
+    ...(data.contentOrigins ? { contentOrigins: keepFiles(data.contentOrigins) } : {}),
     structuralFiles: keepFiles(data.structuralFiles),
     contentModel,
     tree: keepItems(data.tree),

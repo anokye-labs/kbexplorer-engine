@@ -158,6 +158,11 @@ describe('manifest: withheld documents are left out (#65)', () => {
     expect(warn).toHaveBeenCalledWith('[kbexplorer] Left 5 access-restricted files out of the manifest.');
   });
 
+  it('names no withheld document in the content origins', async () => {
+    const manifest = await buildManifest(new FileSystemSource(root));
+    expect(Object.keys(manifest.contentOrigins!).sort()).toEqual(['README.md', 'content/open.md', 'content/partner.md']);
+  });
+
   it('leaves out a restricted README', async () => {
     const readme = doc('readme', 'access: restricted\n', PHRASE);
     const restricted = new FileSystemSource('/unused', {

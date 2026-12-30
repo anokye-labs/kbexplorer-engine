@@ -8,6 +8,7 @@ import { DEFAULT_CONFIG } from '../default-config';
 import { loadKnowledgeBase } from '../loader';
 import { loadConfig } from '../parser';
 import {
+  applySiteAccess,
   canSee,
   parseSiteAccess,
   parseSiteAccessFromConfig,
@@ -455,6 +456,30 @@ describe('manifest', () => {
   it('ignores files a nodemap entry excludes', async () => {
     const nodemapRaw = `nodes:\n  - { id: x, title: ${SECRET}, glob: "content/**", exclude: [content/open.md] }\n`;
     expect((await build(repoData(false, { nodemapRaw }))).nodemapRaw).toBe('nodes: []\n');
+  });
+
+  it('names no hidden file in the content origins', async () => {
+    const contentOrigins = { 'content/open.md': 'local', 'content/internal/plan.md': 'local', 'README.md': 'local' } as const;
+    expect((await build(repoData(false, { contentOrigins }))).contentOrigins)
+      .toEqual({ 'content/open.md': 'local', 'README.md': 'local' });
+  });
+
+  it('keeps no other copy of a dropped nodemap entry', async () => {
+    const nodemapRaw = `shared: &x { id: x, title: ${SECRET}, file: content/internal/plan.md }\nnodes:\n  - *x\n  - { id: y, file: content/open.md }\n`;
+    const manifest = await build(repoData(false, { nodemapRaw }));
+    expect(yaml.parse(manifest.nodemapRaw!)).toEqual({ nodes: [{ id: 'y', file: 'content/open.md' }] });
+  });
+
+  it('reads both spellings of a moved file in the nodemap', () => {
+    const entries = [
+      { id: 'a', file: 'old/open.md' }, { id: 'b', file: 'content/open.md' }, { id: 'c', glob: 'old/*.md' }, { id: 'd', directory: 'old' },
+      { id: 'e', file: 'old/internal/plan.md' }, { id: 'f', glob: 'old/internal/*' }, { id: 'g', directory: 'old/internal' },
+    ];
+    const { data } = applySiteAccess(
+      repoData(false, { nodemapRaw: yaml.stringify({ nodes: entries }) }), parseSiteAccess(yaml.parse(EXAMPLE).access)!,
+      { canReadOnGitHub: true }, { pathMappings: [{ from: 'content', to: 'old' }] },
+    );
+    expect(yaml.parse(data.nodemapRaw!).nodes.map((entry: { id: string }) => entry.id)).toEqual(['a', 'b', 'c', 'd']);
   });
 
   it('drops exclusions that only name hidden files', async () => {
