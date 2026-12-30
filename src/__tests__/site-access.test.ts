@@ -3,9 +3,9 @@
  * wins, and what a built manifest and a loaded graph hold as a result.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KBConfig } from '@anokye-labs/kbexplorer-core';
 import { DEFAULT_CONFIG } from '../default-config';
 import { loadKnowledgeBase } from '../loader';
+import { loadConfig } from '../parser';
 import {
   canSee,
   parseSiteAccess,
@@ -101,6 +101,7 @@ describe('reading the rules', () => {
     [{ rule: [] }, 'unknown key "rule"'],
     [{ default: 'public' }, '"default"'],
     [{ rules: { what: 'docs' } }, 'list'],
+    [{ rules: null }, 'list'],
     [{ rules: ['docs'] }, 'rule 1'],
     [{ rules: [{ what: 'docs' }] }, 'rule 1 "who"'],
     [{ rules: [{ what: 'docs', who: 'github' }, { what: 'issue', who: 'nobody' }] }, 'rule 2 "what"'],
@@ -108,6 +109,7 @@ describe('reading the rules', () => {
     [{ rules: [{ who: 'nobody' }] }, 'needs "what" or "path"'],
     [{ rules: [{ path: '/', who: 'nobody' }] }, '"path"'],
     [{ rules: [{ path: 5, who: 'nobody' }] }, '"path"'],
+    ...['a/{b,c}/**', '!a/**', 'a\\b', 'a/../b', 'a//b'].map((path): [unknown, string] => [{ rules: [{ path, who: 'nobody' }] }, 'wildcards']),
     [{ rules: [{ what: 'issues', path: 'a/**', who: 'nobody' }] }, 'only with docs and files'],
     [{ rules: [{ what: 'docs', whom: 'x', who: 'nobody' }] }, 'unknown key "whom"'],
   ])('rejects %j', (access, message) => {
@@ -116,9 +118,25 @@ describe('reading the rules', () => {
 
   it('stops on broken YAML only when it holds access rules', () => {
     expect(() => parseSiteAccessFromConfig('access:\n  rules: [\n')).toThrow('config.yaml');
+    expect(() => parseSiteAccessFromConfig('{access: {default: nobody, rules: [}}')).toThrow('config.yaml');
     expect(parseSiteAccessFromConfig('title: [\n')).toBeNull();
     expect(parseSiteAccessFromConfig('just text')).toBeNull();
     expect(parseSiteAccessFromConfig(null)).toBeNull();
+  });
+});
+
+describe('config from GitHub', () => {
+  const load = (text: string) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ content: btoa(text), encoding: 'base64' })));
+    return loadConfig({ owner: 'acme', repo: text.length.toString(), branch: 'main' } as Parameters<typeof loadConfig>[0]);
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('stops on access rules it can\'t read, and only on those', async () => {
+    await expect(load('access:\n  rules: [\n')).rejects.toThrow('config.yaml');
+    await expect(load('access:\n  default: staff\n')).rejects.toThrow('"default"');
+    expect((await load('title: [\n')).title).toBe(DEFAULT_CONFIG.title);
+    expect((await load(EXAMPLE)).title).toBe('Demo');
   });
 });
 
@@ -131,6 +149,18 @@ describe('deciding', () => {
     expect(resolveSiteAudience(policy, 'files', 'content/internal/data.csv')).toBe('collaborators');
     expect(resolveSiteAudience(policy, 'files', 'src/app.ts')).toBe('github');
     expect(resolveSiteAudience(policy, 'issues')).toBe('collaborators');
+  });
+
+  it.each([
+    ['docs/**/guide.md', 'docs/guide.md', true],
+    ['docs/**/guide.md', 'docs/a/b/guide.md', true],
+    ['docs/**/guide.md', 'docs/private-guide.md', false],
+    ['**/guide.md', 'guide.md', true],
+    ['**/guide.md', 'my-guide.md', false],
+    ['docs/**', 'docs/a/b.md', true],
+  ])('%s covers %s: %s', (path, file, covered) => {
+    const audience = resolveSiteAudience({ default: 'nobody', rules: [{ path, who: 'everyone' }] }, 'docs', file);
+    expect(audience).toBe(covered ? 'everyone' : 'nobody');
   });
 
   it.each<[SiteAudience, boolean, boolean, boolean]>([
@@ -225,6 +255,13 @@ describe('manifest', () => {
     ['access: [restricted]\n', false],
     ['access: { labels: [pii] }\n', false],
     ['access: restricted\nbroken: [\n', false],
+    ['  access: restricted\n  broken: [\n', false],
+    ['nested: { access: restricted\n', false],
+    ['access: { classification: public, visibility: [private] }\n', false],
+    ['access: { classification: public, labels: { a: b } }\n', false],
+    ['access: { classification: public, labels: pii }\n', false],
+    ['access: { classification: public, visibility: public }\n', true],
+    ['broken: [\n', true],
     ['access: public\n', true],
     ['access:\n', true],
     ['', true],
@@ -233,6 +270,73 @@ describe('manifest', () => {
     const manifest = await build(data);
     expect('content/subject.md' in manifest.authoredContent).toBe(shown);
     expect(warnings().includes('content/subject.md: left out')).toBe(!shown);
+  });
+
+  it('reads a label in frontmatter that is never closed', async () => {
+    const manifest = await build(repoData(false, {
+      authoredContent: { 'content/a.md': `---\naccess: restricted\n\n${SECRET}`, 'content/b.md': '---\n\nA line above.' },
+    }));
+    expect(Object.keys(manifest.authoredContent)).toEqual(['content/b.md']);
+  });
+
+  it('reads the label of a document in the content model', async () => {
+    const contentModel = { root: 'content-model', files: { 'teams/a.yaml': 'id: a', 'teams/a.md': `---\naccess: private\n---\n${SECRET}` } };
+    const data = repoData(false, { contentModel, tree: [blob('content-model/teams/a.yaml'), blob('content-model/teams/a.md')] });
+    const manifest = await build(data, { configRaw: withRules(['default: everyone']) });
+    expect(Object.keys(manifest.contentModel!.files)).toEqual(['teams/a.yaml']);
+    expect(manifest.tree).toHaveLength(1);
+  });
+
+  it.each(['./content/internal/plan.md', 'content/open/../internal/plan.md', 'content\\internal\\plan.md', 'Content/Internal/Plan.md', '../demo/content/internal/plan.md'])(
+    'holds back a hidden file that the nodemap spells %s',
+    async path => {
+      const data = repoData(false, {
+        nodemapRaw: JSON.stringify({ nodes: [{ id: 'x', title: SECRET, file: path }] }),
+        nodemapFiles: { [path]: SECRET },
+      });
+      expect(JSON.stringify(await build(data))).not.toMatch(/PHRASE-THAT|internal|Internal/);
+    },
+  );
+
+  it.each([['nodemap', 'nodemapRaw'], ['structured-node-map', 'structuredNodeMapRaw']] as const)(
+    'leaves out %s text when a rule hides that file, in either spelling',
+    async (name, field) => {
+      const nodemapRaw = 'nodes:\n  - { id: open, file: content/open.md } # note\n';
+      for (const [present, hidden, shown] of [['yaml', 'yaml', false], ['yml', 'yml', false], ['yml', 'yaml', true]]) {
+        const data = repoData(false, { nodemapRaw, tree: [blob(`${name}.${present}`), blob('content/open.md')] });
+        const manifest = await build(data, { configRaw: withRules(['default: everyone', `rules: [{ path: ${name}.${hidden}, who: nobody }]`]) });
+        expect(manifest[field] !== undefined, `${present} with ${hidden} hidden`).toBe(shown);
+        if (shown && field === 'nodemapRaw') expect(manifest[field]).toBe(nodemapRaw);
+      }
+    },
+  );
+
+  it('checks nodemap entries even without a file list', async () => {
+    const nodemapRaw = `nodes:\n  - { id: x, title: ${SECRET}, file: content/internal/plan.md }\n  - { id: y, glob: "content/internal/*" }\n`;
+    const manifest = await build(repoData(false, { nodemapRaw, tree: [], authoredContent: {} }));
+    expect(manifest.nodemapRaw).toBe('nodes: []\n');
+  });
+
+  it('ignores files a nodemap entry excludes', async () => {
+    const nodemapRaw = `nodes:\n  - { id: x, title: ${SECRET}, glob: "content/**", exclude: [content/open.md] }\n`;
+    expect((await build(repoData(false, { nodemapRaw }))).nodemapRaw).toBe('nodes: []\n');
+  });
+
+  it('leaves out the theme file when a rule hides it, or its path isn\'t known', async () => {
+    const theme = (path: string) => `${EXAMPLE}theme: { themesFile: ${path} }\n`;
+    const data = repoData(false, { themeFileRaw: 'themes: {}' });
+    expect((await build(data, { configRaw: theme('content/themes.yaml') })).themeFileRaw).toBe('themes: {}');
+    expect((await build(data, { configRaw: theme('content/internal/themes.yaml') })).themeFileRaw).toBeUndefined();
+    expect((await build(data)).themeFileRaw).toBeUndefined();
+  });
+
+  it('keeps a listed folder that has something visible in it', async () => {
+    const data = repoData(false, {
+      tree: [folder('src/nested'), blob('src/nested/open.ts'), folder('src/vault'), blob('src/vault/key.ts')],
+      nodemapDirs: { src: [folder('src/nested'), folder('src/vault')] },
+    });
+    const manifest = await build(data, { configRaw: withRules(['rules: [{ path: src/vault/, who: nobody }]']) });
+    expect(manifest.nodemapDirs).toEqual({ src: [folder('src/nested')] });
   });
 
   it('changes nothing without rules, or with includeWithheld', async () => {
@@ -253,7 +357,7 @@ describe('manifest', () => {
 });
 
 describe('graph', () => {
-  const config = { ...DEFAULT_CONFIG, access: parseSiteAccessFromConfig(EXAMPLE)! } as unknown as KBConfig;
+  const config = { ...DEFAULT_CONFIG, access: parseSiteAccessFromConfig(EXAMPLE)! };
   const ids = async (readerIsCollaborator?: boolean) => {
     const source = sourceOf(repoData(false, {
       nodemapRaw: 'nodes:\n  - { id: internal, glob: "content/internal/*.md" }\n',
@@ -272,6 +376,20 @@ describe('graph', () => {
 
     const collaborator = await ids(true);
     expect(collaborator).toEqual(expect.arrayContaining(['open', 'plan', 'issue-7', 'pr-8']));
+  });
+
+  it('lists no hidden file when the source shows no tree', async () => {
+    const source = sourceOf(repoData(false, {
+      tree: [],
+      authoredContent: {},
+      nodemapRaw: 'nodes:\n  - { id: all, glob: "content/**", each: file }\n',
+      nodemapFiles: { 'content/open.md': '# Open' },
+      pathMappingTree: [blob('content/open.md'), blob('content/internal/plan.md')],
+      listFiles: async () => ['content/open.md', 'content/internal/plan.md'],
+    }));
+    const { graph } = await loadKnowledgeBase(source, config);
+    expect(JSON.stringify(graph)).toContain('content/open.md');
+    expect(JSON.stringify(graph)).not.toContain('internal');
   });
 
   it('works in the config-first form', async () => {

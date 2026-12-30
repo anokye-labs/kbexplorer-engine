@@ -47,6 +47,7 @@
  * re-implementing the template script's nodemap-collection logic itself,
  * which is out of this issue's scope: see the issue's "non-goals").
  */
+import yaml from 'yaml';
 import { isDocumentWithheld } from '../parser';
 import {
   applySiteAccess,
@@ -128,8 +129,13 @@ function omitWithheldDocuments(data: RepoData): RepoData {
 }
 
 /** Keep only what the site's rules let everyone read, and report what that changed. */
-function applyRulesForEveryone(data: RepoData, policy: SiteAccessPolicy, isPublic: boolean | undefined): RepoData {
-  const result = applySiteAccess(data, policy, { canReadOnGitHub: isPublic === true });
+function applyRulesForEveryone(
+  data: RepoData,
+  policy: SiteAccessPolicy,
+  isPublic: boolean | undefined,
+  themeFile: string | undefined,
+): RepoData {
+  const result = applySiteAccess(data, policy, { canReadOnGitHub: isPublic === true }, { themeFile });
   if (isPublic === undefined) {
     console.warn('[kbexplorer] Can\'t tell whether this repository is public, so only content open to everyone is kept.');
   }
@@ -150,6 +156,13 @@ function applyRulesForEveryone(data: RepoData, policy: SiteAccessPolicy, isPubli
     );
   }
   return result.data;
+}
+
+/** The repository path in `theme.themesFile`, when the config names one. */
+function readThemeFilePath(configRaw: string | null | undefined): string | undefined {
+  const config = yaml.parse(configRaw ?? '') as { theme?: { themesFile?: unknown } } | null;
+  const path = config?.theme?.themesFile;
+  return typeof path === 'string' ? path : undefined;
 }
 
 /** Drop the `RepoPullRequest`-only `user`/`assignees` fields the `RepoManifest` shape doesn't carry. */
@@ -197,7 +210,7 @@ export async function buildManifest(
   if (policy) {
     const isPrivate = data.repoMetadata?.private;
     const isPublic = options.repositoryIsPublic ?? (typeof isPrivate === 'boolean' ? !isPrivate : undefined);
-    data = applyRulesForEveryone(data, policy, isPublic);
+    data = applyRulesForEveryone(data, policy, isPublic, readThemeFilePath(options.configRaw));
   }
 
   const manifest: RepoManifest = {

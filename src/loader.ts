@@ -28,7 +28,7 @@ import { isDocumentWithheld, type FileTreeOptions } from './parser';
 import { planPathMapping, type PathMapping } from './path-mapping';
 import { globToRegex } from './glob';
 import { DEFAULT_TRANSFORMS } from './transforms';
-import { applySiteAccess, parseSiteAccess, type SiteAccessPolicy } from './site-access';
+import { applySiteAccess, parseSiteAccess, type SiteAccessPolicy, type SiteConfig } from './site-access';
 
 /** Build + register the provider pipeline from a normalized {@link RepoData} bundle. */
 export function registerProviders(
@@ -196,23 +196,23 @@ type PositionalOptions = {
 // Advanced/positional form — unchanged public contract.
 export function loadKnowledgeBase(
   source: RepoSource,
-  config: KBConfig,
+  config: SiteConfig,
   env?: EngineEnv,
   options?: PositionalOptions,
 ): Promise<{ graph: KBGraph; config: KBConfig }>;
 // Config-first scripting form — returns the bare graph.
 export function loadKnowledgeBase(
-  config: KBConfig,
+  config: SiteConfig,
   options?: LoadKnowledgeBaseOptions,
 ): Promise<KBGraph>;
 export async function loadKnowledgeBase(
-  arg1: RepoSource | KBConfig,
-  arg2?: KBConfig | LoadKnowledgeBaseOptions,
+  arg1: RepoSource | SiteConfig,
+  arg2?: SiteConfig | LoadKnowledgeBaseOptions,
   arg3?: EngineEnv,
   arg4?: PositionalOptions,
 ): Promise<{ graph: KBGraph; config: KBConfig } | KBGraph> {
   if (isRepoSource(arg1)) {
-    return loadFromSource(arg1, arg2 as KBConfig, arg3, arg4);
+    return loadFromSource(arg1, arg2 as SiteConfig, arg3, arg4);
   }
 
   // Config-first: arg1 is the config, arg2 is the scripting options bag.
@@ -232,7 +232,7 @@ export async function loadKnowledgeBase(
 }
 
 /** Structural test for the positional form: a {@link RepoSource} carries `getRepoData`. */
-function isRepoSource(value: RepoSource | KBConfig): value is RepoSource {
+function isRepoSource(value: RepoSource | SiteConfig): value is RepoSource {
   return typeof (value as Partial<RepoSource>).getRepoData === 'function';
 }
 
@@ -250,13 +250,17 @@ async function defaultSourceFor(config: KBConfig, env?: EngineEnv): Promise<Repo
  * Apply the site's access rules to data the reader has already fetched, so
  * "whoever GitHub lets in" is always met here.
  */
-function filterForReader(data: RepoData, policy: SiteAccessPolicy, isCollaborator: boolean): RepoData {
-  const { data: visible, omittedPaths } = applySiteAccess(data, policy, { canReadOnGitHub: true, isCollaborator });
+function filterForReader(
+  data: RepoData,
+  policy: SiteAccessPolicy,
+  isCollaborator: boolean,
+  themeFile: string | undefined,
+): RepoData {
+  const { data: visible, omittedPaths } = applySiteAccess(
+    data, policy, { canReadOnGitHub: true, isCollaborator }, { themeFile },
+  );
   return {
     ...visible,
-    ...(data.pathMappingTree
-      ? { pathMappingTree: data.pathMappingTree.filter(item => !omittedPaths.has(item.path)) }
-      : {}),
     listFiles: async pattern => (await data.listFiles(pattern)).filter(path => !omittedPaths.has(path)),
   };
 }
@@ -268,7 +272,7 @@ function filterForReader(data: RepoData, policy: SiteAccessPolicy, isCollaborato
  */
 async function loadFromSource(
   source: RepoSource,
-  config: KBConfig,
+  config: SiteConfig,
   env?: EngineEnv,
   options?: PositionalOptions,
 ): Promise<{ graph: KBGraph; config: KBConfig }> {
@@ -278,7 +282,7 @@ async function loadFromSource(
     options?.pathMappings ? { pathMappings: options.pathMappings } : undefined,
   );
   const data = policy
-    ? filterForReader(sourceData, policy, options?.readerIsCollaborator === true)
+    ? filterForReader(sourceData, policy, options?.readerIsCollaborator === true, config.theme?.themesFile)
     : sourceData;
 
   const mapping = planPathMapping(options?.pathMappings, data.pathMappingTree ?? data.tree);

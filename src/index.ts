@@ -129,10 +129,12 @@ export {
   SITE_CONTENT_KINDS,
 } from './site-access';
 export type {
+  SiteAccessOptions,
   SiteAccessPolicy,
   SiteAccessResult,
   SiteAccessRule,
   SiteAudience,
+  SiteConfig,
   SiteContentKind,
   SiteReader,
 } from './site-access';

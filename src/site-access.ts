@@ -10,9 +10,10 @@
  * A rule only decides what KBX shows. It can't hide anything that GitHub itself
  * shows to the same reader.
  */
+import type { AccessConfig, KBConfig } from '@anokye-labs/kbexplorer-core';
 import yaml from 'yaml';
+import { coerceAccessLabel, parseAccessLabel } from './access';
 import { globToRegex } from './glob';
-import { readAccessLabelState } from './parser';
 import type { GHTreeItem } from './github-types';
 import type { RepoData } from './sources/repo-data';
 
@@ -46,6 +47,9 @@ export interface SiteAccessPolicy {
   rules: SiteAccessRule[];
 }
 
+/** A site config whose `access` section may also hold access rules. */
+export type SiteConfig = Omit<KBConfig, 'access'> & { access?: AccessConfig & Partial<SiteAccessPolicy> };
+
 /** The reader a snapshot is prepared for. */
 export interface SiteReader {
   /** The reader can open the repository on GitHub. Leave false when that isn't known. */
@@ -57,6 +61,8 @@ export interface SiteReader {
 const ACCESS_KEYS = new Set(['default', 'rules', 'redactionBoundary', 'commitRedactionStubs']);
 const RULE_KEYS = new Set(['what', 'path', 'who']);
 const PATH_KINDS: readonly SiteContentKind[] = ['docs', 'files'];
+/** An `access` key in YAML that doesn't parse, however it is indented or nested. */
+const ACCESS_KEY = /(?:^|[\s{,])["']?access["']?\s*:/;
 
 function fail(where: string, problem: string): never {
   throw new Error(`Site access rules: ${where} ${problem}`);
@@ -85,8 +91,13 @@ function readKinds(value: unknown, where: string): SiteContentKind[] {
       ?? fail(where, `must use only ${SITE_CONTENT_KINDS.join(', ')}.`));
 }
 
-function normalizePattern(pattern: string): string {
-  const relative = pattern.trim().replace(/^(?:\.?\/)+/, '');
+function readPattern(value: unknown, where: string): string {
+  const relative = typeof value === 'string' ? value.trim().replace(/^(?:\.?\/)+/, '') : '';
+  if (!relative) fail(where, 'must be a file pattern.');
+  // Such a pattern would match nothing, and the rule would silently do nothing.
+  if (/^!|[\\{}]|(?:^|\/)\.{1,2}(?:\/|$)|\/\//.test(relative)) {
+    fail(where, 'can use only *, ** and ? as wildcards, and must be a plain path from the repository root.');
+  }
   return relative.endsWith('/') ? `${relative}**` : relative;
 }
 
@@ -97,8 +108,7 @@ function readRule(value: unknown, index: number): SiteAccessRule {
   const rule: SiteAccessRule = { who: readAudience(value.who, `${where} "who"`) };
   if (value.what !== undefined) rule.what = readKinds(value.what, `${where} "what"`);
   if (value.path !== undefined) {
-    const path = typeof value.path === 'string' ? normalizePattern(value.path) : '';
-    if (!path) fail(`${where} "path"`, 'must be a file pattern.');
+    const path = readPattern(value.path, `${where} "path"`);
     if (rule.what?.some(kind => !PATH_KINDS.includes(kind))) {
       fail(where, 'can combine "path" only with docs and files.');
     }
@@ -119,7 +129,7 @@ export function parseSiteAccess(access: unknown): SiteAccessPolicy | null {
   if (!isRecord(access)) fail('"access"', 'must be a mapping.');
   checkKeys(access, ACCESS_KEYS, '"access"');
   if (!('default' in access) && !('rules' in access)) return null;
-  const rules = access.rules ?? [];
+  const rules = access.rules === undefined ? [] : access.rules;
   if (!Array.isArray(rules)) fail('"rules"', 'must be a list.');
   return {
     default: access.default === undefined ? 'github' : readAudience(access.default, '"default"'),
@@ -135,7 +145,7 @@ export function parseSiteAccessFromConfig(configRaw: string | null | undefined):
     config = yaml.parse(configRaw);
   } catch {
     // Other settings fall back to defaults on broken YAML. Access rules must not.
-    if (/^\s*["']?access["']?\s*:/m.test(configRaw)) fail('config.yaml', 'can\'t be read as YAML.');
+    if (ACCESS_KEY.test(configRaw)) fail('config.yaml', 'can\'t be read as YAML.');
     return null;
   }
   return isRecord(config) ? parseSiteAccess(config.access) : null;
@@ -157,7 +167,7 @@ export function resolveSiteAudience(
   let audience = policy.default;
   for (const rule of policy.rules) {
     if (rule.what ? !rule.what.includes(kind) : !PATH_KINDS.includes(kind)) continue;
-    if (rule.path !== undefined && (path === undefined || !globToRegex(rule.path).test(path))) continue;
+    if (rule.path !== undefined && (path === undefined || !globToRegex(rule.path, { wholeFolders: true }).test(path))) continue;
     audience = rule.who;
   }
   return audience;
@@ -172,7 +182,46 @@ export function canSee(audience: SiteAudience, reader: SiteReader): boolean {
   }
 }
 
-type Snapshot = Omit<RepoData, 'repo' | 'listFiles' | 'pathMappingTree' | 'themeFileRaw'>;
+/** Whether a field that decides who may see a file has a value of the wrong type. */
+function hasMalformedField(access: unknown): boolean {
+  if (!isRecord(access)) return false;
+  const isText = (value: unknown) => value === undefined || value === null || typeof value === 'string';
+  const { classification, visibility, labels } = access;
+  const isList = Array.isArray(labels) && labels.every(label => typeof label === 'string');
+  return !isText(classification) || !isText(visibility) || !(labels === undefined || labels === null || isList);
+}
+
+/**
+ * What a Markdown file's own access label says. A label that can't be read is
+ * reported as such, including one in frontmatter that is broken or never closed.
+ */
+export function readAccessLabelState(path: string, raw: string): 'none' | 'public' | 'labeled' | 'unreadable' {
+  if (!/\.(?:md|mdx|markdown)$/i.test(path)) return 'none';
+  const text = `${raw.replace(/^\uFEFF/, '')}\n`;
+  if (!/^---[ \t]*\r?\n/.test(text)) return 'none';
+  const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)?.[1];
+  if (frontmatter === undefined) return ACCESS_KEY.test(text) ? 'unreadable' : 'none';
+  let access: unknown;
+  try {
+    access = (yaml.parse(frontmatter) as Record<string, unknown> | null)?.access;
+  } catch {
+    return ACCESS_KEY.test(frontmatter) ? 'unreadable' : 'none';
+  }
+  if (access === undefined || access === null || access === '') return 'none';
+  const label = parseAccessLabel(access) ?? coerceAccessLabel(access);
+  if (!label || hasMalformedField(access)) return 'unreadable';
+  const isPublic = (value: string | undefined) => value === undefined || value.trim().toLowerCase() === 'public';
+  return isPublic(label.classification) && isPublic(label.visibility) && !label.labels?.length
+    ? 'public'
+    : 'labeled';
+}
+
+type Snapshot = Omit<RepoData, 'repo' | 'listFiles'>;
+
+export interface SiteAccessOptions {
+  /** Repository path of the file behind `themeFileRaw`. Without it, that text is left out. */
+  themeFile?: string | undefined;
+}
 
 export interface SiteAccessResult<T> {
   data: T;
@@ -184,20 +233,30 @@ export interface SiteAccessResult<T> {
   omittedKinds: SiteContentKind[];
 }
 
-function filterTree(items: GHTreeItem[], isVisible: (path: string) => boolean): GHTreeItem[] {
-  const files = items.filter(item => item.type !== 'tree' && isVisible(item.path));
+/** One spelling per file: `./a//b/../c` is `a/c`. Null when it leaves the repository. */
+function canonicalPath(path: string): string | null {
+  const parts: string[] = [];
+  for (const part of path.split(/[\\/]/)) {
+    if (part === '..') {
+      if (parts.pop() === undefined) return null;
+    } else if (part && part !== '.') {
+      parts.push(part);
+    }
+  }
+  return parts.join('/');
+}
+
+function parentFolders(paths: string[]): Set<string> {
   const folders = new Set<string>();
-  for (const { path } of files) {
+  for (const path of paths) {
     for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1)) {
       folders.add(path.slice(0, end));
     }
   }
-  const kept = new Set(files);
-  // A folder with nothing left to show would give away its name.
-  return items.filter(item => (item.type === 'tree' ? folders.has(item.path) : kept.has(item)));
+  return folders;
 }
 
-/** Drop nodemap entries that only point at files the reader can't see. */
+/** Drop nodemap entries that only point at files the reader can't see, or at none that are known. */
 function filterNodemap(raw: string, knownPaths: string[], isVisible: (path: string) => boolean): string | null {
   let map: unknown;
   try {
@@ -206,28 +265,33 @@ function filterNodemap(raw: string, knownPaths: string[], isVisible: (path: stri
     return null;
   }
   if (!isRecord(map) || !Array.isArray(map.nodes)) return null;
-  const someVisible = (matches: (path: string) => boolean) => {
-    const matched = knownPaths.filter(matches);
-    return matched.length === 0 ? false : matched.some(isVisible);
-  };
-  const nodes = map.nodes.flatMap((entry: unknown) => {
+  const someVisible = (matches: (path: string) => boolean) => knownPaths.some(path => matches(path) && isVisible(path));
+  let changed = false;
+  const keepEntry = (entry: unknown): unknown[] => {
     if (!isRecord(entry)) return [];
     if (typeof entry.file === 'string') return isVisible(entry.file) ? [entry] : [];
     if (Array.isArray(entry.files)) {
       const files = entry.files.filter((path): path is string => typeof path === 'string' && isVisible(path));
+      if (files.length === entry.files.length) return files.length > 0 ? [entry] : [];
+      changed = true;
       return files.length > 0 ? [{ ...entry, files }] : [];
     }
     if (typeof entry.glob === 'string') {
       const pattern = globToRegex(entry.glob);
-      return someVisible(path => pattern.test(path)) ? [entry] : [];
+      const exclude = (Array.isArray(entry.exclude) ? entry.exclude : [])
+        .filter((item): item is string => typeof item === 'string')
+        .map(item => globToRegex(item));
+      return someVisible(path => pattern.test(path) && !exclude.some(item => item.test(path))) ? [entry] : [];
     }
     if (typeof entry.directory === 'string') {
-      const folder = entry.directory.replace(/\/+$/, '');
-      return someVisible(path => folder === '' || folder === '.' || path.startsWith(`${folder}/`)) ? [entry] : [];
+      const folder = canonicalPath(entry.directory);
+      return someVisible(path => folder === '' || path.startsWith(`${folder}/`)) ? [entry] : [];
     }
     return [];
-  });
-  return yaml.stringify({ ...map, nodes });
+  };
+  const nodes = map.nodes.flatMap(keepEntry);
+  // Untouched text keeps its comments and layout.
+  return !changed && nodes.length === map.nodes.length ? raw : yaml.stringify({ ...map, nodes });
 }
 
 /**
@@ -239,9 +303,13 @@ export function applySiteAccess<T extends Snapshot>(
   data: T,
   policy: SiteAccessPolicy,
   reader: SiteReader,
+  options: SiteAccessOptions = {},
 ): SiteAccessResult<T> {
+  const modelPrefix = data.contentModel ? `${data.contentModel.root}/` : '';
+  const modelFiles = data.contentModel?.files ?? {};
   const texts: Record<string, string> = {
     ...data.structuralFiles,
+    ...Object.fromEntries(Object.entries(modelFiles).map(([path, raw]) => [modelPrefix + path, raw])),
     ...data.nodemapFiles,
     ...data.authoredContent,
     ...(data.readme !== null ? { 'README.md': data.readme } : {}),
@@ -250,28 +318,50 @@ export function applySiteAccess<T extends Snapshot>(
     ...Object.keys(data.authoredContent),
     ...Object.keys(data.nodemapFiles ?? {}).filter(path => /\.(?:md|mdx|markdown)$/i.test(path)),
     'README.md',
-  ]);
+  ].map(canonicalPath));
   const labeled = new Set(
     Object.entries(texts)
       .filter(([path, raw]) => {
         const label = readAccessLabelState(path, raw);
         return label === 'labeled' || label === 'unreadable';
       })
-      .map(([path]) => path),
+      .map(([path]) => canonicalPath(path) ?? path),
   );
-  const isVisible = (path: string) =>
+
+  const listed = [
+    ...data.tree,
+    ...(data.pathMappingTree ?? []),
+    ...Object.values(data.nodemapDirs ?? {}).flat(),
+  ].filter(item => item.type !== 'tree').map(item => item.path);
+  const listedPaths = new Set(listed);
+  const spellings = new Map<string, string[]>();
+  for (const path of listedPaths) {
+    const key = path.toLowerCase();
+    spellings.set(key, [...(spellings.get(key) ?? []), path]);
+  }
+  const isPathVisible = (path: string) =>
     !labeled.has(path) && canSee(resolveSiteAudience(policy, docs.has(path) ? 'docs' : 'files', path), reader);
+  const isVisible = (path: string): boolean => {
+    const file = canonicalPath(path);
+    if (file === null || !isPathVisible(file)) return false;
+    // Some file systems ignore case, so another spelling can open a listed file.
+    return listedPaths.has(file) || (spellings.get(file.toLowerCase()) ?? []).every(isPathVisible);
+  };
+  /** Whether a file that can have one of several names may be shown, when its text doesn't say which. */
+  const isEitherVisible = (names: string[]) => {
+    const present = names.filter(name => listedPaths.has(name));
+    return (present.length > 0 ? present : names).every(isVisible);
+  };
   const canSeeKind = (kind: SiteContentKind) => canSee(resolveSiteAudience(policy, kind), reader);
 
-  const modelPrefix = data.contentModel ? `${data.contentModel.root}/` : '';
-  const modelFiles = data.contentModel?.files ?? {};
-  const knownPaths = [...new Set([
-    ...data.tree.filter(item => item.type !== 'tree').map(item => item.path),
-    ...Object.values(data.nodemapDirs ?? {}).flat().filter(item => item.type !== 'tree').map(item => item.path),
-    ...Object.keys(texts),
-    ...Object.keys(modelFiles).map(path => modelPrefix + path),
-  ])];
-  const omittedPaths = new Set(knownPaths.filter(path => !isVisible(path)));
+  const knownPaths = [...new Set([...listed, ...Object.keys(texts)])];
+  const visiblePaths = knownPaths.filter(isVisible);
+  const visible = new Set(visiblePaths);
+  const omittedPaths = new Set(knownPaths.filter(path => !visible.has(path)));
+  // A folder with nothing left to show would give away its name.
+  const visibleFolders = parentFolders(visiblePaths);
+  const keepItems = (items: GHTreeItem[]) =>
+    items.filter(({ type, path }) => (type === 'tree' ? visibleFolders.has(path) : isVisible(path)));
 
   const omittedKinds: SiteContentKind[] = [];
   const keepList = <I>(kind: SiteContentKind, items: I[]): I[] => {
@@ -292,28 +382,34 @@ export function applySiteAccess<T extends Snapshot>(
   return {
     data: {
       ...data,
-      tree: filterTree(data.tree, isVisible),
+      tree: keepItems(data.tree),
+      ...(data.pathMappingTree ? { pathMappingTree: keepItems(data.pathMappingTree) } : {}),
       authoredContent: keepFiles(data.authoredContent),
       readme: isVisible('README.md') ? data.readme : null,
       structuralFiles,
       // The map can name any structural file, so it goes when one of them does.
       structuredNodeMapRaw:
-        structuralComplete && isVisible('structured-node-map.yaml') ? data.structuredNodeMapRaw : null,
+        structuralComplete && isEitherVisible(['structured-node-map.yaml', 'structured-node-map.yml'])
+          ? data.structuredNodeMapRaw
+          : null,
       contentModel: data.contentModel && Object.keys(keptModelFiles).length > 0
         ? { ...data.contentModel, files: keptModelFiles }
         : null,
-      nodemapRaw: data.nodemapRaw === null || omittedPaths.size === 0
-        ? data.nodemapRaw
-        : filterNodemap(data.nodemapRaw, knownPaths, isVisible),
+      nodemapRaw: data.nodemapRaw !== null && isEitherVisible(['nodemap.yaml', 'nodemap.yml'])
+        ? filterNodemap(data.nodemapRaw, knownPaths, isVisible)
+        : null,
       ...(data.nodemapFiles ? { nodemapFiles: keepFiles(data.nodemapFiles) } : {}),
       ...(data.nodemapDirs
         ? {
             nodemapDirs: Object.fromEntries(
               Object.entries(data.nodemapDirs)
-                .map(([dir, items]) => [dir, filterTree(items, isVisible)] as const)
+                .map(([dir, items]) => [dir, keepItems(items)] as const)
                 .filter(([, items]) => items.length > 0),
             ),
           }
+        : {}),
+      ...(data.themeFileRaw
+        ? { themeFileRaw: options.themeFile && isVisible(options.themeFile) ? data.themeFileRaw : null }
         : {}),
       issues: keepList('issues', data.issues),
       pullRequests: keepList('pull-requests', data.pullRequests),
