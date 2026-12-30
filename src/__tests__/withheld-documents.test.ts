@@ -53,6 +53,43 @@ describe('graph: display does not change whether a document is withheld', () => 
   });
 });
 
+describe('every way a file can reach the page', () => {
+  const secret = (access = 'restricted') => `---\naccess: ${access}\ncluster: secret-project\n---\n\n${PHRASE}\n`;
+  const files: Record<string, string> = {
+    'README.md': secret(),
+    'content/hidden.md': doc('hidden', 'access: restricted\n', PHRASE).replace('cluster: docs', 'cluster: secret-project'),
+    'docs/secret.txt': secret(),
+    'docs/open.md': 'Open text.\n',
+    'nodemap.yaml': 'nodes:\n  - { id: merged, title: Merged, files: [docs/secret.txt, docs/open.md] }\n',
+    'content-model/_schema/conventions.yaml': 'kinds:\n  skill:\n    path: skills\n    companionExt: .md\n',
+    'content-model/skills/demo.yaml': 'name: Demo\n',
+    'content-model/skills/demo.md': secret(),
+  };
+  const source = () => new FileSystemSource('/unused', {
+    repo: 'acme/demo',
+    tree: Object.keys(files).map((path) => ({ path, type: 'blob' as const })),
+    readFile: async (path) => files[path] ?? null,
+  });
+
+  it('keeps restricted text out of the graph and the manifest', async () => {
+    const { graph } = await loadKnowledgeBase(source(), DEFAULT_CONFIG);
+    expect(JSON.stringify(graph)).not.toContain(PHRASE);
+    expect(graph.nodes.some((n) => n.id === 'readme')).toBe(false);
+    expect(graph.clusters.map((c) => c.id)).not.toContain('secret-project');
+
+    const manifest = await buildManifest(source());
+    expect(JSON.stringify(manifest)).not.toContain(PHRASE);
+    expect(Object.keys(manifest.contentModel?.files ?? {})).toContain('skills/demo.yaml');
+  });
+
+  it('names a merged node after the first file it shows', async () => {
+    const { graph } = await loadKnowledgeBase(source(), DEFAULT_CONFIG);
+    const merged = graph.nodes.find((n) => n.id === 'merged');
+    expect(merged?.rawContent).toContain('Open text.');
+    expect(merged?.source).toMatchObject({ path: 'docs/open.md' });
+  });
+});
+
 describe('manifest: withheld documents are left out (#65)', () => {
   let root: string;
   const files: Record<string, string> = {

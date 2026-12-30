@@ -12,7 +12,7 @@
  */
 import type { AccessConfig, KBConfig } from '@anokye-labs/kbexplorer-core';
 import yaml from 'yaml';
-import { coerceAccessLabel, parseAccessLabel } from './access';
+import { readAccessLabel } from './access';
 import { globToRegex } from './glob';
 import type { GHTreeItem } from './github-types';
 import type { RepoData } from './sources/repo-data';
@@ -194,15 +194,18 @@ function hasMalformedField(access: unknown): boolean {
 }
 
 /**
- * What a Markdown file's own access label says. A label that can't be read is
- * reported as such, including one in frontmatter that is broken or never closed.
+ * What a file's own access label says. A label that can't be read is reported as
+ * such, including one in broken frontmatter. Any file can be shown as Markdown, so
+ * the extension matters only for frontmatter that is never closed: other formats,
+ * such as YAML, can start with the same line.
  */
 export function readAccessLabelState(path: string, raw: string): 'none' | 'public' | 'labeled' | 'unreadable' {
-  if (!/\.(?:md|mdx|markdown)$/i.test(path)) return 'none';
   const text = `${raw.replace(/^\uFEFF/, '')}\n`;
   if (!/^---[ \t]*\r?\n/.test(text)) return 'none';
   const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)?.[1];
-  if (frontmatter === undefined) return ACCESS_KEY.test(text) ? 'unreadable' : 'none';
+  if (frontmatter === undefined) {
+    return /\.(?:md|mdx|markdown)$/i.test(path) && ACCESS_KEY.test(text) ? 'unreadable' : 'none';
+  }
   let data: unknown;
   try {
     data = yaml.parse(frontmatter);
@@ -212,7 +215,7 @@ export function readAccessLabelState(path: string, raw: string): 'none' | 'publi
   if (!isRecord(data)) return ACCESS_KEY.test(frontmatter) ? 'unreadable' : 'none';
   const { access } = data;
   if (access === undefined || access === null || access === '') return 'none';
-  const label = parseAccessLabel(access) ?? coerceAccessLabel(access);
+  const label = readAccessLabel(access);
   if (!label || hasMalformedField(access)) return 'unreadable';
   const isPublic = (value: string | undefined) => value === undefined || value.trim().toLowerCase() === 'public';
   return isPublic(label.classification) && isPublic(label.visibility) && !label.labels?.length

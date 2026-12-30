@@ -275,6 +275,23 @@ describe('manifest', () => {
     expect(warnings().includes('content/subject.md: left out')).toBe(!shown);
   });
 
+  it('reads labels whatever the extension, but not a plain YAML file as frontmatter', async () => {
+    const manifest = await build(repoData(false, {
+      nodemapFiles: { 'docs/a.txt': `---\naccess: private\n---\n${SECRET}`, 'docs/b.yaml': '---\naccess: { default: x }\n' },
+    }));
+    expect(Object.keys(manifest.nodemapFiles!)).toEqual(['docs/b.yaml']);
+  });
+
+  it('keeps labeled text out of a loaded graph too', async () => {
+    const labeled = `---\nid: a\ntitle: a\ncluster: docs\naccess: private\n---\n${SECRET}`;
+    const config = { ...DEFAULT_CONFIG, access: { default: 'everyone' as const } };
+    const source = sourceOf(repoData(false, {
+      readme: labeled, authoredContent: { 'content/a.md': labeled }, issues: [], pullRequests: [], commits: [],
+      contentModel: { root: 'content-model', files: { 'teams/a.yaml': 'id: a', 'teams/a.md': labeled } },
+    }));
+    expect(JSON.stringify((await loadKnowledgeBase(source, config)).graph)).not.toContain(SECRET);
+  });
+
   it('reads a label in frontmatter that is a list', async () => {
     const authoredContent = { 'content/a.md': `---\n- access: restricted\n---\n${SECRET}` };
     expect((await build(repoData(false, { authoredContent }))).authoredContent).toEqual({});

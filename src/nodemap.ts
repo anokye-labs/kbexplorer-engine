@@ -200,15 +200,17 @@ async function processMerge(
 ): Promise<KBNode[]> {
   const files = entry.files!.map(toPhysicalPath);
   const parts: string[] = [];
+  let firstPath: string | undefined;
 
   for (const filePath of files) {
     const content = await readFile(filePath);
     if (content === null) continue;
+    firstPath ??= filePath;
     const name = displayPath(filePath).split('/').pop() ?? filePath;
     parts.push(`## ${name}\n\n${content}`);
   }
 
-  if (parts.length === 0) return [];
+  if (firstPath === undefined) return [];
 
   const merged = parts.join('\n\n---\n\n');
   const html = renderSafeMarkdown(merged);
@@ -225,7 +227,7 @@ async function processMerge(
       display,
       derived: true,
       connections: [],
-      source: { type: 'file', path: files[0]! },
+      source: { type: 'file', path: firstPath },
     },
   ];
 }

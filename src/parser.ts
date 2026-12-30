@@ -19,7 +19,7 @@ import type {
   SourceConfig,
 } from '@anokye-labs/kbexplorer-core';
 import { assignIdentity } from './identity';
-import { coerceAccessLabel, isLabelWithheld, parseAccessLabel } from './access';
+import { isLabelWithheld, readAccessLabel } from './access';
 import type { GHIssue, GHTreeItem } from './github-types';
 import type { EngineEnv } from './env';
 import { DEFAULT_CONFIG } from './default-config';
@@ -51,7 +51,7 @@ interface AuthoredFrontmatter {
    * the synthesized identity is used, unchanged.
    */
   identity?: string;
-  /** Optional label-only access descriptor (#445) — see parseAccessLabel. */
+  /** Optional label-only access descriptor (#445) — see readAccessLabel. */
   access?: unknown;
 }
 
@@ -120,40 +120,48 @@ function parseAuthoredConnections(value: unknown): Connection[] {
 }
 
 /** Parse YAML frontmatter from a markdown string (no Buffer dependency). */
-function parseFrontmatter(raw: string): { data: Record<string, unknown>; content: string } {
+function parseFrontmatter(raw: string): { data: Record<string, unknown>; content: string; unparsed?: string } {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
   if (!match) return { data: {}, content: raw };
   try {
     const data = yaml.parse(match[1]!) as Record<string, unknown>;
     return { data: data ?? {}, content: match[2]! };
   } catch {
-    return { data: {}, content: raw };
+    return { data: {}, content: raw, unparsed: match[1]! };
   }
 }
 
 /**
- * Read the access label from a Markdown file's frontmatter.
+ * Read the access label from a file's frontmatter.
  *
  * Every path that decides whether a file may be shown reads it here, so the
  * graph, the rich-Markdown provider and the manifest agree. A byte-order mark or
- * a missing final newline doesn't hide the label. A bare string is read as a
- * classification. A value with nothing readable in it is no label, as before,
- * but the build says so because it is probably a mistake.
+ * a missing final newline doesn't hide the label. A label with nothing readable
+ * in it, or in frontmatter that isn't valid YAML, is no label, as before, but the
+ * build says so because it is probably a mistake.
  */
 export function readDocumentAccessLabel(path: string, raw: string): KBAccessLabel | undefined {
-  const { data } = parseFrontmatter(`${raw.replace(/^\uFEFF/, '')}\n`);
-  const label = parseAccessLabel(data.access) ?? coerceAccessLabel(data.access);
+  const { data, unparsed } = parseFrontmatter(`${raw.replace(/^\uFEFF/, '')}\n`);
+  const label = readAccessLabel(data.access);
   const isBlank = data.access == null || data.access === ''
     || (typeof data.access === 'object' && Object.keys(data.access).length === 0);
-  if (!label && !isBlank) {
+  if ((!label && !isBlank) || (unparsed && /^access\s*:/m.test(unparsed))) {
     console.warn(`[kbexplorer] ${path}: the access label can't be read, so this file is treated as unlabeled.`);
   }
   return label;
 }
 
-/** True when a file is Markdown and its access label withholds it. */
+/**
+ * True when a file's frontmatter labels it withheld. The extension doesn't
+ * matter: a nodemap merge or a custom source can render any file as Markdown.
+ */
 export function isDocumentWithheld(path: string, raw: string): boolean {
-  return /\.(?:md|mdx|markdown)$/i.test(path) && isLabelWithheld(readDocumentAccessLabel(path, raw));
+  return isLabelWithheld(readDocumentAccessLabel(path, raw));
+}
+
+/** The files, keyed by path, that aren't withheld. */
+export function omitWithheldFiles(files: Record<string, string> = {}): Record<string, string> {
+  return Object.fromEntries(Object.entries(files).filter(([path, raw]) => !isDocumentWithheld(path, raw)));
 }
 
 function resolveParentRelativePath(source: string, target: string): string | undefined {
@@ -754,7 +762,7 @@ export async function loadRepoContent(source: SourceConfig, env?: EngineEnv, cac
   nodes.push(...dirNodes);
 
   // README as a single node with content-based connections
-  if (readme) {
+  if (readme && !isDocumentWithheld('README.md', readme)) {
     const readmeConns: Connection[] = [];
     const lower = readme.toLowerCase();
     const issueRefs = extractIssueRefs(readme);
