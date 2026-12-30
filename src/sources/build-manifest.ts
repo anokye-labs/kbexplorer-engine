@@ -48,7 +48,7 @@
  * which is out of this issue's scope: see the issue's "non-goals").
  */
 import yaml from 'yaml';
-import { isDocumentWithheld } from '../parser';
+import { isDocumentWithheld, omitWithheldFiles } from '../parser';
 import {
   applySiteAccess,
   omitSiteAccess,
@@ -76,8 +76,9 @@ export interface BuildManifestOptions {
    * Keep documents whose access label withholds them. Off by default: a manifest
    * is usually bundled into a site, where anyone who can load the page can read
    * all of it, including text the graph hides (#65). Turn it on only when
-   * everyone who can load the site may read every file. It also turns off the
-   * site's access rules.
+   * everyone who can load the site may read every file, or for a manifest that
+   * is only validated: links to left-out documents look broken without them.
+   * It also turns off the site's access rules.
    */
   includeWithheld?: boolean;
   /**
@@ -102,6 +103,13 @@ function omitWithheldDocuments(data: RepoData): RepoData {
       if (!withheld.has(path) && isDocumentWithheld(path, raw)) withheld.add(path);
     }
   }
+  const contentModel = data.contentModel && {
+    ...data.contentModel,
+    files: omitWithheldFiles(data.contentModel.files),
+  };
+  for (const path of Object.keys(data.contentModel?.files ?? {})) {
+    if (!(path in contentModel!.files)) withheld.add(`${contentModel!.root}/${path}`);
+  }
   if (withheld.size === 0) return data;
 
   console.warn(
@@ -115,6 +123,7 @@ function omitWithheldDocuments(data: RepoData): RepoData {
     ...data,
     authoredContent: keepFiles(data.authoredContent),
     structuralFiles: keepFiles(data.structuralFiles),
+    contentModel,
     tree: keepItems(data.tree),
     readme: withheld.has('README.md') ? null : data.readme,
     ...(data.nodemapFiles ? { nodemapFiles: keepFiles(data.nodemapFiles) } : {}),

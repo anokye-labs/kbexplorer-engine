@@ -14,6 +14,7 @@ import type { AccessConfig, KBConfig } from '@anokye-labs/kbexplorer-core';
 import yaml from 'yaml';
 import { coerceAccessLabel, parseAccessLabel } from './access';
 import { globToRegex } from './glob';
+import { isDocumentWithheld } from './parser';
 import type { GHTreeItem } from './github-types';
 import type { RepoData } from './sources/repo-data';
 
@@ -327,7 +328,7 @@ export function applySiteAccess<T extends Snapshot>(
     Object.entries(texts)
       .filter(([path, raw]) => {
         const label = readAccessLabelState(path, raw);
-        return label === 'labeled' || label === 'unreadable';
+        return label === 'labeled' || label === 'unreadable' || isDocumentWithheld(path, raw);
       })
       .map(([path]) => canonicalPath(path) ?? path),
   );

@@ -180,6 +180,17 @@ describe('deciding', () => {
 });
 
 describe('manifest', () => {
+  it('withholds labeled non-Markdown files even with an everyone policy', async () => {
+    const raw = '---\naccess: restricted\n---\nsecret text\n';
+    const data = repoData(false, {
+      structuralFiles: { '.github/workflows/secret.yml': raw },
+      tree: [folder('.github'), folder('.github/workflows'), blob('.github/workflows/secret.yml')],
+    });
+    const manifest = await build(data, { configRaw: 'access: { default: everyone }' });
+    expect(manifest.structuralFiles).toBeUndefined();
+    expect(manifest.tree).toEqual([]);
+  });
+
   it('leaves restricted content and its names out of a public repository', async () => {
     const manifest = await build(repoData(false));
     const json = JSON.stringify(manifest);
