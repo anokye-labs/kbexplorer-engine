@@ -122,7 +122,6 @@ function omitWithheldDocuments(data: RepoData): RepoData {
   return {
     ...data,
     authoredContent: keepFiles(data.authoredContent),
-    ...(data.contentOrigins ? { contentOrigins: keepFiles(data.contentOrigins) } : {}),
     structuralFiles: keepFiles(data.structuralFiles),
     contentModel,
     tree: keepItems(data.tree),
