@@ -327,8 +327,25 @@ export function applySiteAccess<T extends Snapshot>(
     ...Object.keys(data.nodemapFiles ?? {}).filter(path => /\.(?:md|mdx|markdown)$/i.test(path)),
     'README.md',
   ].map(canonicalPath));
+  const listed = [
+    ...data.tree,
+    ...(data.pathMappingTree ?? []),
+    ...Object.values(data.nodemapDirs ?? {}).flat(),
+  ].filter(item => item.type !== 'tree').map(item => item.path);
+  const listedPaths = new Set(listed);
+  /** The names a map's text can come from: those that are listed, or else all of them. */
+  const mapFiles = (names: string[]) => {
+    const present = names.filter(name => listedPaths.has(name));
+    return present.length > 0 ? present : names;
+  };
+  const nodemapNames = mapFiles(['nodemap.yaml', 'nodemap.yml']);
+  const structuredMapNames = mapFiles(['structured-node-map.yaml', 'structured-node-map.yml']);
+  const mapTexts = [
+    ...nodemapNames.map(name => [name, data.nodemapRaw ?? ''] as const),
+    ...structuredMapNames.map(name => [name, data.structuredNodeMapRaw ?? ''] as const),
+  ];
   const labeled = new Set(
-    Object.entries(texts)
+    [...Object.entries(texts), ...mapTexts]
       .filter(([path, raw]) => {
         const label = readAccessLabelState(path, raw);
         return label === 'labeled' || label === 'unreadable';
@@ -336,12 +353,6 @@ export function applySiteAccess<T extends Snapshot>(
       .map(([path]) => canonicalPath(path) ?? path),
   );
 
-  const listed = [
-    ...data.tree,
-    ...(data.pathMappingTree ?? []),
-    ...Object.values(data.nodemapDirs ?? {}).flat(),
-  ].filter(item => item.type !== 'tree').map(item => item.path);
-  const listedPaths = new Set(listed);
   const spellings = new Map<string, string[]>();
   for (const path of listedPaths) {
     const key = path.toLowerCase();
@@ -354,11 +365,6 @@ export function applySiteAccess<T extends Snapshot>(
     if (file === null || !isPathVisible(file)) return false;
     // Some file systems ignore case, so another spelling can open a listed file.
     return listedPaths.has(file) || (spellings.get(file.toLowerCase()) ?? []).every(isPathVisible);
-  };
-  /** Whether a file that can have one of several names may be shown, when its text doesn't say which. */
-  const isEitherVisible = (names: string[]) => {
-    const present = names.filter(name => listedPaths.has(name));
-    return (present.length > 0 ? present : names).every(isVisible);
   };
   const canSeeKind = (kind: SiteContentKind) => canSee(resolveSiteAudience(policy, kind), reader);
 
@@ -377,11 +383,6 @@ export function applySiteAccess<T extends Snapshot>(
     omittedKinds.push(kind);
     return [];
   };
-  const keepFiles = (files: Record<string, string>, prefix = '') =>
-    Object.fromEntries(Object.entries(files).filter(([path]) => isVisible(prefix + path)));
-
-  const structuralFiles = keepFiles(data.structuralFiles);
-  const keptModelFiles = keepFiles(modelFiles, modelPrefix);
   const keepRepository = data.repoMetadata === null || canSeeKind('repository');
   if (!keepRepository) omittedKinds.push('repository');
 
@@ -394,19 +395,21 @@ export function applySiteAccess<T extends Snapshot>(
   const mapNamesHidden = [...omittedPaths].some(path => /(?:^|\/)(?:\.github\/|CODEOWNERS$)/.test(path))
     || hiddenNames.some(name => data.structuredNodeMapRaw?.includes(name));
   const structuredNodeMapRaw =
-    !mapNamesHidden && isEitherVisible(['structured-node-map.yaml', 'structured-node-map.yml'])
+    !mapNamesHidden && structuredMapNames.every(isVisible)
       ? data.structuredNodeMapRaw
       : null;
-  const nodemapRaw = data.nodemapRaw !== null && isEitherVisible(['nodemap.yaml', 'nodemap.yml'])
+  const nodemapRaw = data.nodemapRaw !== null && nodemapNames.every(isVisible)
     ? filterNodemap(data.nodemapRaw, knownPaths, isVisible)
     : null;
-  // A nodemap can list itself or the structured map, which would ship the text unfiltered.
-  const nodemapFiles = Object.fromEntries(
-    Object.entries(keepFiles(data.nodemapFiles ?? {})).flatMap(([path, raw]) => {
-      const text = raw === data.nodemapRaw ? nodemapRaw : raw === data.structuredNodeMapRaw ? structuredNodeMapRaw : raw;
+  // Any other text can be a copy of either map, which would ship it unfiltered.
+  const keepText = (raw: string): string | null =>
+    raw === data.nodemapRaw ? nodemapRaw : raw === data.structuredNodeMapRaw ? structuredNodeMapRaw : raw;
+  const keepFiles = (files: Record<string, string>, prefix = '') =>
+    Object.fromEntries(Object.entries(files).flatMap(([path, raw]) => {
+      const text = isVisible(prefix + path) ? keepText(raw) : null;
       return text === null ? [] : [[path, text]];
-    }),
-  );
+    }));
+  const keptModelFiles = keepFiles(modelFiles, modelPrefix);
 
   return {
     data: {
@@ -415,13 +418,13 @@ export function applySiteAccess<T extends Snapshot>(
       ...(data.pathMappingTree ? { pathMappingTree: keepItems(data.pathMappingTree) } : {}),
       authoredContent: keepFiles(data.authoredContent),
       readme: isVisible('README.md') ? data.readme : null,
-      structuralFiles,
+      structuralFiles: keepFiles(data.structuralFiles),
       structuredNodeMapRaw,
       contentModel: data.contentModel && Object.keys(keptModelFiles).length > 0
         ? { ...data.contentModel, files: keptModelFiles }
         : null,
       nodemapRaw,
-      ...(data.nodemapFiles ? { nodemapFiles } : {}),
+      ...(data.nodemapFiles ? { nodemapFiles: keepFiles(data.nodemapFiles) } : {}),
       ...(data.nodemapDirs
         ? {
             nodemapDirs: Object.fromEntries(
@@ -432,7 +435,7 @@ export function applySiteAccess<T extends Snapshot>(
           }
         : {}),
       ...(data.themeFileRaw
-        ? { themeFileRaw: options.themeFile && isVisible(options.themeFile) ? data.themeFileRaw : null }
+        ? { themeFileRaw: options.themeFile && isVisible(options.themeFile) ? keepText(data.themeFileRaw) : null }
         : {}),
       issues: keepList('issues', data.issues),
       pullRequests: keepList('pull-requests', data.pullRequests),

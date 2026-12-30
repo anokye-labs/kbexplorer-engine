@@ -225,15 +225,18 @@ export async function buildManifest(
   let configRaw = options.configRaw ?? null;
   if (policy && configRaw) {
     const shared = omitSiteAccess(configRaw);
-    // The nodemap can list the config too.
-    if (data.nodemapFiles) {
-      data = {
-        ...data,
-        nodemapFiles: Object.fromEntries(
-          Object.entries(data.nodemapFiles).map(([path, raw]) => [path, raw === configRaw ? shared : raw]),
-        ),
-      };
-    }
+    // Any other text can be a copy of the config, which would ship the rules.
+    const withoutRules = (raw: string) => (raw === options.configRaw ? shared : raw);
+    const filesWithoutRules = (files: Record<string, string>) =>
+      Object.fromEntries(Object.entries(files).map(([path, raw]) => [path, withoutRules(raw)]));
+    data = {
+      ...data,
+      authoredContent: filesWithoutRules(data.authoredContent),
+      structuralFiles: filesWithoutRules(data.structuralFiles),
+      contentModel: data.contentModel && { ...data.contentModel, files: filesWithoutRules(data.contentModel.files) },
+      ...(data.nodemapFiles ? { nodemapFiles: filesWithoutRules(data.nodemapFiles) } : {}),
+      ...(data.themeFileRaw ? { themeFileRaw: withoutRules(data.themeFileRaw) } : {}),
+    };
     configRaw = shared;
   }
 

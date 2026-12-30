@@ -3,7 +3,7 @@
  *
  * A folder wildcard also matches part of a name by default, so `docs/**\/a.md`
  * matches `docs/extra-a.md`. With `wholeFolders` it matches only complete
- * folders, or none.
+ * folders, or none, and wildcards match any character a file name can hold.
  */
 export function globToRegex(pattern: string, { wholeFolders = false } = {}): RegExp {
   let re = '';
@@ -26,5 +26,5 @@ export function globToRegex(pattern: string, { wholeFolders = false } = {}): Reg
       re += c;
     }
   }
-  return new RegExp(`^${re}$`);
+  return new RegExp(`^${re}$`, wholeFolders ? 'su' : '');
 }

@@ -391,6 +391,41 @@ describe('manifest', () => {
     expect(manifest.nodemapFiles).toEqual({ 'nodemap.yaml': manifest.nodemapRaw, 'content/config.yaml': manifest.configRaw });
   });
 
+  it.each(['nodemap.yaml', 'structured-node-map.yaml', 'content/config.yaml'])(
+    'ships no unfiltered copy of %s as the theme file or in the content model',
+    async path => {
+      const configRaw = `${EXAMPLE}theme: { themesFile: ${path} }\n`;
+      const nodemapRaw = `themes: {}\nnodes:\n  - { id: x, title: ${SECRET}, file: content/internal/plan.md }\n`;
+      const structuredNodeMapRaw = `themes: {}\nnodes: [{ id: x, title: ${SECRET}, file: content/internal/plan.md }]\n`;
+      const copy = { 'nodemap.yaml': nodemapRaw, 'structured-node-map.yaml': structuredNodeMapRaw }[path] ?? configRaw;
+      const manifest = await build(repoData(false, {
+        nodemapRaw, structuredNodeMapRaw, themeFileRaw: copy, contentModel: { root: 'model', files: { 'a.yaml': copy } },
+      }), { configRaw });
+      expect(JSON.stringify(manifest)).not.toMatch(/PHRASE-THAT|internal|collaborators/);
+      expect(manifest.themeFileRaw !== undefined).toBe(path !== 'structured-node-map.yaml');
+    },
+  );
+
+  it.each([['nodemap', 'nodemapRaw'], ['structured-node-map', 'structuredNodeMapRaw']] as const)(
+    'reads a label in %s',
+    async (name, field) => {
+      const raw = `---\naccess: private\n---\nnodes: [] # ${SECRET}\n`;
+      for (const tree of [[], [blob(`${name}.yml`)]]) {
+        const manifest = await build(repoData(false, { [field]: raw, tree }), { configRaw: withRules(['default: everyone']) });
+        expect(manifest[field]).toBeUndefined();
+        expect(manifest.tree).toEqual([]);
+      }
+      expect(warnings()).toContain(`${name}.yml: left out because of its access label`);
+    },
+  );
+
+  it.each(['secret\nplan.md', 'secret\u2028plan.md', 'deep\n/plan.md'])('hides %j in a hidden folder', async name => {
+    const path = `content/internal/${name}`;
+    const manifest = await build(repoData(false, { authoredContent: { [path]: SECRET }, tree: [blob(path)] }));
+    expect(manifest.authoredContent).toEqual({});
+    expect(manifest.tree).toEqual([]);
+  });
+
   it('names no hidden folder that a visible path only passes through', async () => {
     const data = repoData(false, { nodemapFiles: { 'content/internal/../open.md': '# Open' } });
     expect((await build(data)).tree.map(item => item.path)).not.toContain('content/internal');
