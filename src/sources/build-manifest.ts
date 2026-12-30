@@ -98,7 +98,7 @@ function omitWithheldDocuments(data: RepoData): RepoData {
   console.warn(
     `[kbexplorer] Left ${withheld.size} access-restricted file${withheld.size === 1 ? '' : 's'} out of the manifest.`,
   );
-  const keepFiles = (files: Record<string, string>) =>
+  const keepFiles = <T>(files: Record<string, T>) =>
     Object.fromEntries(Object.entries(files).filter(([path]) => !withheld.has(path)));
   const keepItems = <T extends { path: string }>(items: T[]) => items.filter(({ path }) => !withheld.has(path));
 
@@ -109,6 +109,7 @@ function omitWithheldDocuments(data: RepoData): RepoData {
     contentModel,
     tree: keepItems(data.tree),
     readme: withheld.has('README.md') ? null : data.readme,
+    ...(data.contentOrigins ? { contentOrigins: keepFiles(data.contentOrigins) } : {}),
     ...(data.nodemapFiles ? { nodemapFiles: keepFiles(data.nodemapFiles) } : {}),
     ...(data.nodemapDirs
       ? {
@@ -167,6 +168,7 @@ export async function buildManifest(
   if (data.releases.length > 0) manifest.releases = data.releases;
   if (data.repoMetadata) manifest.repoMetadata = data.repoMetadata;
   if (data.nodemapRaw !== null) manifest.nodemapRaw = data.nodemapRaw;
+  if (data.contentOrigins !== undefined) manifest.contentOrigins = data.contentOrigins;
   if (data.nodemapFiles !== undefined) manifest.nodemapFiles = data.nodemapFiles;
   if (data.nodemapDirs !== undefined) manifest.nodemapDirs = data.nodemapDirs;
   if (data.structuredNodeMapRaw !== null) manifest.structuredNodeMapRaw = data.structuredNodeMapRaw;

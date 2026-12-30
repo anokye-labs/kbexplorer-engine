@@ -49,4 +49,5 @@ export type {
   RepoPullRequest,
   RepoMetadata,
   RepoSourceOptions,
+  ContentOrigin,
 } from './sources/repo-data';

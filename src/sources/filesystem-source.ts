@@ -60,6 +60,8 @@ export interface FileSystemSourceOptions {
    * Read a repo-relative file instead of disk, returning `null` if absent.
    * This also handles nodemap, config and theme reads. A missing file required
    * by the tree rejects loading; optional reads treat errors as missing.
+   * With this callback, `contentOrigins` is omitted: a custom reader does not
+   * establish native filesystem acquisition or current-root authority.
    */
   readFile?: (path: string) => Promise<string | null>;
   /**
@@ -153,6 +155,7 @@ export class FileSystemSource implements RepoSource {
       : [];
 
     const authoredContent: Record<string, string> = {};
+    const contentOrigins: NonNullable<RepoData['contentOrigins']> = {};
     const structuralFiles: Record<string, string> = {};
     // Root-scan mode (`contentPath` of '' or '.'): top-level `.md` files in the
     // root are authored content. Otherwise authored content lives under
@@ -176,6 +179,7 @@ export class FileSystemSource implements RepoSource {
           : file.path.startsWith(contentPrefix) || logicalPath.startsWith(contentPrefix));
       if (isAuthoredMd) {
         authoredContent[file.path] = await this.read(file.path);
+        contentOrigins[file.path] = 'local';
         continue;
       }
 
@@ -193,6 +197,7 @@ export class FileSystemSource implements RepoSource {
 
       if (file.path === 'README.md') {
         readme = await this.read(file.path);
+        contentOrigins[file.path] = 'local';
         continue;
       }
 
@@ -238,6 +243,7 @@ export class FileSystemSource implements RepoSource {
       tree,
       pathMappingTree: files,
       authoredContent,
+      ...(!this.readFileOverride ? { contentOrigins } : {}),
       nodemapRaw,
       ...(nodemapFiles !== undefined ? { nodemapFiles } : {}),
       ...(nodemapDirs !== undefined ? { nodemapDirs } : {}),

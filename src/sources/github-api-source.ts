@@ -229,10 +229,14 @@ export class GitHubApiSource implements RepoSource {
         }
       }
     }
+    const contentOrigins: NonNullable<RepoData['contentOrigins']> = {};
+    for (const path of Object.keys(authoredContent)) contentOrigins[path] = 'snapshot';
+    if (data.readme !== null) contentOrigins['README.md'] = 'snapshot';
     return {
       repo: this.source.repo,
       tree: data.tree,
       authoredContent,
+      contentOrigins,
       nodemapRaw: data.nodemapRaw,
       // `nodemapFiles`/`nodemapDirs` are omitted (rather than assigned empty
       // objects) when there's nothing to report — this package enables

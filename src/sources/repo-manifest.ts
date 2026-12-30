@@ -9,10 +9,18 @@
  */
 import type { GHIssue, GHRelease } from '../github-types';
 import type { ContentModelSource } from '../content-model';
+import type { ContentOrigin } from './repo-data';
 
 export interface RepoManifest {
   configRaw: string | null;
   authoredContent: Record<string, string>;
+  /**
+   * Persisted acquisition origins, including `README.md`, keyed by normalized
+   * physical repo-relative paths. Missing means unknown. A portable `local`
+   * entry does not establish authority over the consumer's current host root;
+   * that binding must be established independently. See `RepoData`.
+   */
+  contentOrigins?: Record<string, ContentOrigin>;
   tree: Array<{ path: string; type: 'blob' | 'tree'; size?: number }>;
   readme: string | null;
   issues: GHIssue[];
