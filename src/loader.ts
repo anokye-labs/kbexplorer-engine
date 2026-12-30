@@ -28,7 +28,6 @@ import { omitWithheldFiles, type FileTreeOptions } from './parser';
 import { planPathMapping, type PathMapping } from './path-mapping';
 import { globToRegex } from './glob';
 import { DEFAULT_TRANSFORMS } from './transforms';
-import { applySiteAccess, parseSiteAccess, type SiteAccessOptions, type SiteAccessPolicy, type SiteConfig } from './site-access';
 
 /** Build + register the provider pipeline from a normalized {@link RepoData} bundle. */
 export function registerProviders(
@@ -166,11 +165,6 @@ export interface LoadKnowledgeBaseOptions {
   source?: RepoSource;
   /** Optional engine environment (e.g. GitHub API base) threaded to sources/store. */
   env?: EngineEnv;
-  /**
-   * The reader can write to the repository, so content the site's access rules
-   * keep for `collaborators` is included. Off by default.
-   */
-  readerIsCollaborator?: boolean;
   importBaseUrl?: string | URL;
   graphStore?: {
     byteStore?: SqliteByteStore;
@@ -181,11 +175,6 @@ export interface LoadKnowledgeBaseOptions {
 type PositionalOptions = {
   fileTree?: FileTreeOptions;
   pathMappings?: PathMapping[];
-  /**
-   * The reader can write to the repository, so content the site's access rules
-   * keep for `collaborators` is included. Off by default.
-   */
-  readerIsCollaborator?: boolean;
   importBaseUrl?: string | URL;
   graphStore?: {
     byteStore?: SqliteByteStore;
@@ -196,23 +185,23 @@ type PositionalOptions = {
 // Advanced/positional form — unchanged public contract.
 export function loadKnowledgeBase(
   source: RepoSource,
-  config: SiteConfig,
+  config: KBConfig,
   env?: EngineEnv,
   options?: PositionalOptions,
 ): Promise<{ graph: KBGraph; config: KBConfig }>;
 // Config-first scripting form — returns the bare graph.
 export function loadKnowledgeBase(
-  config: SiteConfig,
+  config: KBConfig,
   options?: LoadKnowledgeBaseOptions,
 ): Promise<KBGraph>;
 export async function loadKnowledgeBase(
-  arg1: RepoSource | SiteConfig,
-  arg2?: SiteConfig | LoadKnowledgeBaseOptions,
+  arg1: RepoSource | KBConfig,
+  arg2?: KBConfig | LoadKnowledgeBaseOptions,
   arg3?: EngineEnv,
   arg4?: PositionalOptions,
 ): Promise<{ graph: KBGraph; config: KBConfig } | KBGraph> {
   if (isRepoSource(arg1)) {
-    return loadFromSource(arg1, arg2 as SiteConfig, arg3, arg4);
+    return loadFromSource(arg1, arg2 as KBConfig, arg3, arg4);
   }
 
   // Config-first: arg1 is the config, arg2 is the scripting options bag.
@@ -224,7 +213,6 @@ export async function loadKnowledgeBase(
   if (options.fileTree !== undefined) positionalOptions.fileTree = options.fileTree;
   if (options.pathMappings !== undefined) positionalOptions.pathMappings = options.pathMappings;
   if (options.importBaseUrl !== undefined) positionalOptions.importBaseUrl = options.importBaseUrl;
-  if (options.readerIsCollaborator !== undefined) positionalOptions.readerIsCollaborator = options.readerIsCollaborator;
   if (options.graphStore !== undefined) positionalOptions.graphStore = options.graphStore;
 
   const { graph } = await loadFromSource(source, config, options.env, positionalOptions);
@@ -232,7 +220,7 @@ export async function loadKnowledgeBase(
 }
 
 /** Structural test for the positional form: a {@link RepoSource} carries `getRepoData`. */
-function isRepoSource(value: RepoSource | SiteConfig): value is RepoSource {
+function isRepoSource(value: RepoSource | KBConfig): value is RepoSource {
   return typeof (value as Partial<RepoSource>).getRepoData === 'function';
 }
 
@@ -247,46 +235,20 @@ async function defaultSourceFor(config: KBConfig, env?: EngineEnv): Promise<Repo
 }
 
 /**
- * Apply the site's access rules to data the reader has already fetched, so
- * "whoever GitHub lets in" is always met here.
- */
-function filterForReader(
-  data: RepoData,
-  policy: SiteAccessPolicy,
-  isCollaborator: boolean,
-  options: SiteAccessOptions,
-): RepoData {
-  const { data: visible, omittedPaths } = applySiteAccess(
-    data, policy, { canReadOnGitHub: true, isCollaborator }, options,
-  );
-  return {
-    ...visible,
-    listFiles: async pattern => (await data.listFiles(pattern)).filter(path => !omittedPaths.has(path)),
-  };
-}
-
-/**
  * Core loader body (shared by both call shapes). Wires providers from the
  * source's {@link RepoData} bundle, runs external providers declared in config,
  * and executes the shared transform/store stage.
  */
 async function loadFromSource(
   source: RepoSource,
-  config: SiteConfig,
+  config: KBConfig,
   env?: EngineEnv,
   options?: PositionalOptions,
 ): Promise<{ graph: KBGraph; config: KBConfig }> {
   if (options?.pathMappings) planPathMapping(options.pathMappings, []);
-  const policy = parseSiteAccess(config.access);
-  const sourceData = await source.getRepoData(
+  const data = await source.getRepoData(
     options?.pathMappings ? { pathMappings: options.pathMappings } : undefined,
   );
-  const data = policy
-    ? filterForReader(sourceData, policy, options?.readerIsCollaborator === true, {
-      themeFile: config.theme?.themesFile,
-      pathMappings: options?.pathMappings,
-    })
-    : sourceData;
 
   const mapping = planPathMapping(options?.pathMappings, data.pathMappingTree ?? data.tree);
   const transforms = mapping ? [...DEFAULT_TRANSFORMS, mapping.transform] : DEFAULT_TRANSFORMS;

@@ -23,7 +23,6 @@ import { isLabelWithheld, readAccessLabel } from './access';
 import type { GHIssue, GHTreeItem } from './github-types';
 import type { EngineEnv } from './env';
 import { DEFAULT_CONFIG } from './default-config';
-import { parseSiteAccessFromConfig } from './site-access';
 import { fetchFile, fetchTree, fetchFiles, fetchIssues, type CacheStore } from './github-client';
 
 const DATE_FORMAT = { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' } satisfies Intl.DateTimeFormatOptions;
@@ -889,20 +888,13 @@ export function extractClusters(
 
 /** Try to load config.yaml from the repo. Falls back to DEFAULT_CONFIG. */
 export async function loadConfig(source: SourceConfig, env?: EngineEnv, cache?: CacheStore): Promise<KBConfig> {
-  let raw: string;
   try {
-    raw = await fetchFile(source, source.path
+    const raw = await fetchFile(source, source.path
       ? `${source.path}/config.yaml`
       : 'content/config.yaml',
       env,
       cache,
     );
-  } catch {
-    return { ...DEFAULT_CONFIG, source };
-  }
-  // Other settings fall back to defaults. Access rules that can't be read must not.
-  parseSiteAccessFromConfig(raw);
-  try {
     const parsed = yaml.parse(raw) as Partial<KBConfig>;
     return { ...DEFAULT_CONFIG, ...parsed, source };
   } catch {
