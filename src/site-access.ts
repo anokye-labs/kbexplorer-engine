@@ -287,8 +287,13 @@ function filterNodemap(raw: string, knownPaths: string[], isVisible: (path: stri
       const pattern = globToRegex(entry.glob);
       const exclude = (Array.isArray(entry.exclude) ? entry.exclude : [])
         .filter((item): item is string => typeof item === 'string')
-        .map(item => globToRegex(item));
-      return someVisible(path => pattern.test(path) && !exclude.some(item => item.test(path))) ? [entry] : [];
+        .map(item => ({ item, pattern: globToRegex(item) }));
+      if (!someVisible(path => pattern.test(path) && !exclude.some(rule => rule.pattern.test(path)))) return [];
+      // An exclusion that matches nothing visible has no effect, and can name a hidden file.
+      const kept = exclude.filter(rule => someVisible(path => rule.pattern.test(path)));
+      if (kept.length === exclude.length) return [entry];
+      changed = true;
+      return [{ ...entry, exclude: kept.map(rule => rule.item) }];
     }
     if (typeof entry.directory === 'string') {
       const folder = canonicalPath(entry.directory);
@@ -344,11 +349,10 @@ export function applySiteAccess<T extends Snapshot>(
     ...Object.keys(data.nodemapFiles ?? {}).filter(path => /\.(?:md|mdx|markdown)$/i.test(path)),
     'README.md',
   ].map(canonicalPath));
-  const listed = [
-    ...data.tree,
-    ...(data.pathMappingTree ?? []),
-    ...Object.values(data.nodemapDirs ?? {}).flat(),
-  ].filter(item => item.type !== 'tree').map(item => item.path);
+  const filePaths = (items: GHTreeItem[]) => items.filter(item => item.type !== 'tree').map(item => item.path);
+  const inventory = new Set(filePaths([...data.tree, ...(data.pathMappingTree ?? [])]));
+  // Folder listings use the spelling in the nodemap, which can differ from the inventory's.
+  const listed = [...inventory, ...filePaths(Object.values(data.nodemapDirs ?? {}).flat())];
   const listedPaths = new Set(listed);
   /** The names a map's text can come from: those that are listed, or else all of them. */
   const mapFiles = (names: string[]) => {
@@ -381,7 +385,7 @@ export function applySiteAccess<T extends Snapshot>(
     const file = canonicalPath(path);
     if (file === null || !isPathVisible(file)) return false;
     // Some file systems ignore case, so another spelling can open a listed file.
-    return listedPaths.has(file) || (spellings.get(file.toLowerCase()) ?? []).every(isPathVisible);
+    return inventory.has(file) || (spellings.get(file.toLowerCase()) ?? []).every(isPathVisible);
   };
   const canSeeKind = (kind: SiteContentKind) => canSee(resolveSiteAudience(policy, kind), reader);
 

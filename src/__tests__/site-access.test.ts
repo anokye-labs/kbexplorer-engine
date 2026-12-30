@@ -3,6 +3,7 @@
  * wins, and what a built manifest and a loaded graph hold as a result.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import yaml from 'yaml';
 import { DEFAULT_CONFIG } from '../default-config';
 import { loadKnowledgeBase } from '../loader';
 import { loadConfig } from '../parser';
@@ -454,6 +455,21 @@ describe('manifest', () => {
   it('ignores files a nodemap entry excludes', async () => {
     const nodemapRaw = `nodes:\n  - { id: x, title: ${SECRET}, glob: "content/**", exclude: [content/open.md] }\n`;
     expect((await build(repoData(false, { nodemapRaw }))).nodemapRaw).toBe('nodes: []\n');
+  });
+
+  it('drops exclusions that only name hidden files', async () => {
+    const nodemapRaw = 'nodes:\n  - { id: x, glob: "**/*.md", exclude: [content/internal/plan.md, README.md] }\n';
+    const manifest = await build(repoData(false, { nodemapRaw }));
+    expect(yaml.parse(manifest.nodemapRaw!)).toEqual({ nodes: [{ id: 'x', glob: '**/*.md', exclude: ['README.md'] }] });
+  });
+
+  it('holds back a hidden file that a folder listing spells differently', async () => {
+    const manifest = await build(repoData(false, {
+      nodemapRaw: 'nodes:\n  - { id: x, directory: Content/Internal }\n',
+      nodemapDirs: { 'Content/Internal': [blob('Content/Internal/plan.md')] },
+    }));
+    expect(manifest.nodemapDirs).toEqual({});
+    expect(manifest.nodemapRaw).toBe('nodes: []\n');
   });
 
   it('leaves out the theme file when a rule hides it, or its path isn\'t known', async () => {
