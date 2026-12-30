@@ -62,8 +62,7 @@ export class AuthoredProvider implements GraphProvider {
 
     // 2. Process nodemap entries if present
     if (this.nodemapRaw) {
-      const readFile = async (path: string): Promise<string | null> =>
-        this.nodemapFiles?.[path] ?? null;
+      const readFile = async (path: string): Promise<string | null> => this.nodemapFiles?.[path] ?? null;
 
       const listDirectory = this.nodemapDirs
         ? async (dir: string) => this.nodemapDirs![dir] ?? []

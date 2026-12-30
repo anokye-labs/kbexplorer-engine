@@ -6,7 +6,7 @@
  * withheld from the assembled graph (buildGraph) and from the client-side
  * search index. Absent label = public (unchanged behavior).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { isAccessWithheld, filterAccessWithheld, parseAccessLabel } from '../access';
 import { buildGraph } from '../graph';
 import { parseMarkdownFile } from '../parser';
@@ -121,6 +121,40 @@ describe('authored frontmatter → access label (end to end)', () => {
       '---\nid: plain\ntitle: Plain\ncluster: docs\n---\n\nBody.',
     );
     expect(node.access).toBeUndefined();
+  });
+});
+
+describe('document access labels', () => {
+  const doc = (access: string) => `---\nid: d\ntitle: D\ncluster: docs\naccess: ${access}\n---\nBody.\n`;
+
+  it('reads the short form `access: private` as private (#66)', () => {
+    expect(isAccessWithheld(parseMarkdownFile('content/d.md', doc('private')))).toBe(true);
+  });
+
+  it('keeps showing a custom classification, even one spelled `private`', () => {
+    expect(isAccessWithheld(parseMarkdownFile('content/d.md', doc('{ classification: private }')))).toBe(false);
+  });
+
+  it('reads the label of a document that starts with a byte-order mark', () => {
+    expect(isAccessWithheld(parseMarkdownFile('content/bom.md', `\uFEFF${doc('restricted')}`))).toBe(true);
+  });
+
+  it('names a file whose label cannot be read, and still shows it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(isAccessWithheld(parseMarkdownFile('content/typo.md', doc('[restricted]')))).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('content/typo.md'));
+      const invalidYaml = '---\ntitle: Foo: Bar\naccess: restricted\n---\nBody.\n';
+      expect(isAccessWithheld(parseMarkdownFile('content/yaml.md', invalidYaml))).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('content/yaml.md'));
+      warn.mockClear();
+      for (const access of ['restricted', 'partner-only', '{ visibility: private }', '{}', '']) {
+        parseMarkdownFile('content/fine.md', doc(access));
+      }
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

@@ -9,7 +9,7 @@
 import { renderSafeMarkdown } from './safe-markdown';
 import yaml from 'yaml';
 import type { KBNode, DisplayMode, NodeSource, Connection } from '@anokye-labs/kbexplorer-core';
-import { splitIntoSections } from './parser';
+import { isDocumentWithheld, splitIntoSections } from './parser';
 import type { GHTreeItem } from './github-types';
 
 // ── nodemap.yaml schema ─────────────────────────────────────
@@ -200,15 +200,17 @@ async function processMerge(
 ): Promise<KBNode[]> {
   const files = entry.files!.map(toPhysicalPath);
   const parts: string[] = [];
+  let firstPath: string | undefined;
 
   for (const filePath of files) {
     const content = await readFile(filePath);
     if (content === null) continue;
+    firstPath ??= filePath;
     const name = displayPath(filePath).split('/').pop() ?? filePath;
     parts.push(`## ${name}\n\n${content}`);
   }
 
-  if (parts.length === 0) return [];
+  if (firstPath === undefined) return [];
 
   const merged = parts.join('\n\n---\n\n');
   const html = renderSafeMarkdown(merged);
@@ -225,7 +227,7 @@ async function processMerge(
       display,
       derived: true,
       connections: [],
-      source: { type: 'file', path: files[0]! },
+      source: { type: 'file', path: firstPath },
     },
   ];
 }
@@ -508,7 +510,7 @@ function deriveConnections(
  */
 export async function loadNodeMap(
   nodemapRaw: string,
-  readFile: (path: string) => Promise<string | null>,
+  readSource: (path: string) => Promise<string | null>,
   /**
    * Receives each entry's glob as declared. With path mappings, it should return
    * the physical paths whose physical or logical spelling matches.
@@ -526,6 +528,12 @@ export async function loadNodeMap(
 ): Promise<KBNode[]> {
   const map = yaml.parse(nodemapRaw) as NodeMap;
   if (!map?.nodes?.length) return [];
+
+  // These nodes carry no access label, so read a withheld file as missing.
+  const readFile = async (path: string): Promise<string | null> => {
+    const raw = await readSource(path);
+    return raw === null || isDocumentWithheld(path, raw) ? null : raw;
+  };
 
   const allNodes: KBNode[] = [];
   const entryNodeIds = new Map<string, string[]>();

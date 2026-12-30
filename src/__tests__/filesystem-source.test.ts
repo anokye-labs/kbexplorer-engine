@@ -51,6 +51,11 @@ describe('FileSystemSource', () => {
     expect(Object.keys(data.authoredContent).sort()).toEqual(['content/alpha.md', 'content/beta.md']);
     // README captured
     expect(data.readme).toBe('# The Readme\n');
+    expect(data.contentOrigins).toEqual({
+      'content/alpha.md': 'local',
+      'content/beta.md': 'local',
+      'README.md': 'local',
+    });
     // structural files captured (.github + CODEOWNERS)
     expect(data.structuralFiles['.github/CODEOWNERS']).toContain('@owner');
     // content-model captured, keyed relative to its root
@@ -137,10 +142,29 @@ describe('FileSystemSource', () => {
     expect(data.contentModel?.files).toEqual({ 'schema.yaml': 'kind: virtual' });
     expect(data.structuralFiles).toEqual({ '.github/CODEOWNERS': '* @virtual' });
     expect(data.readme).toBe('# Virtual readme');
+    expect(Object.hasOwn(data, 'contentOrigins')).toBe(false);
+    expect(Object.hasOwn(await buildManifest(source), 'contentOrigins')).toBe(false);
     expect(data.structuredNodeMapRaw).toBe('nodes: []');
     expect(data.themeFileRaw).toBe('themes: []');
     expect(data.nodemapFiles).toEqual({ 'extra.ts': files['extra.ts'], 'src/one.ts': files['src/one.ts'] });
     expect(data.nodemapDirs).toEqual({ src: directories });
+  });
+
+  it('keeps origin keys physical with path mappings and a hidden file tree', async () => {
+    const source = new FileSystemSource(root, {
+      contentPath: 'docs',
+      includeFileTree: false,
+      tree: [
+        { path: 'content/alpha.md', type: 'blob' },
+        { path: 'README.md', type: 'blob' },
+      ],
+      listDir: async () => [],
+    });
+    const data = await source.getRepoData({
+      pathMappings: [{ from: 'content', to: 'docs' }],
+    });
+    expect(data.tree).toEqual([]);
+    expect(data.contentOrigins).toEqual({ 'content/alpha.md': 'local', 'README.md': 'local' });
   });
 
   it('accepts an empty supplied tree without walking and rejects missing required reads', async () => {
@@ -285,6 +309,11 @@ describe('FileSystemSource', () => {
       const data = await source.getRepoData();
       // Top-level *.md become authored content; README.md stays the readme.
       expect(Object.keys(data.authoredContent).sort()).toEqual(['labeled.md', 'plain.md']);
+      expect(data.contentOrigins).toEqual({
+        'labeled.md': 'local',
+        'plain.md': 'local',
+        'README.md': 'local',
+      });
       expect(data.readme).toBe('# Readme\n');
 
       const config = { ...DEFAULT_CONFIG, source: { owner: 'acme', repo: 'demo', path: '', branch: 'main' } };

@@ -13,6 +13,7 @@ import { DEFAULT_CONFIG } from '../default-config';
 import { GitHubApiSource } from '../sources/github-api-source';
 import { ManifestSource } from '../sources/manifest-source';
 import type { RepoManifest } from '../sources/repo-manifest';
+import { loadKnowledgeBase } from '../loader';
 
 /** Inject a resolved fetch so the API source needs no network. */
 function seedSource(): GitHubApiSource {
@@ -78,13 +79,14 @@ describe('GitHubApiSource — Git ≠ GitHub families', () => {
     expect(byKind('pull-request').some(r => hasAffordance(r, 'merge'))).toBe(true);
   });
 
-  it('fetches structural files exposed by a physical-to-logical mapping', async () => {
+  it('fetches mapped content and structural files while keeping origin keys physical', async () => {
     const physical = 'packages/app/.github/workflows/ci.yml';
+    const guide = 'packages/app/docs/guide.md';
     const src = new GitHubApiSource(DEFAULT_CONFIG.source, 'standard');
     (src as unknown as { fetchPromise: Promise<unknown> }).fetchPromise = Promise.resolve({
       issues: [],
       pullRequests: [],
-      tree: [{ path: physical, type: 'blob', size: 12 }],
+      tree: [{ path: physical, type: 'blob', size: 12 }, { path: guide, type: 'blob' }],
       readme: null,
       commits: [],
       releases: [],
@@ -108,9 +110,14 @@ describe('GitHubApiSource — Git ≠ GitHub families', () => {
 
     try {
       const data = await src.getRepoData({
-        pathMappings: [{ from: 'packages/app/.github', to: '.github' }],
+        pathMappings: [
+          { from: 'packages/app/.github', to: '.github' },
+          { from: 'packages/app/docs', to: 'content' },
+        ],
       });
       expect(data.structuralFiles[physical]).toBe('name: CI');
+      expect(data.authoredContent[guide]).toBe('name: CI');
+      expect(data.contentOrigins).toEqual({ [guide]: 'snapshot' });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -137,6 +144,126 @@ describe('ManifestSource — read-only', () => {
       expect(r.affordances).toEqual(['read']);
       expect(stagingAreaLink(r)).toBeUndefined();
     }
+  });
+
+  describe('ManifestSource tree exclusions', () => {
+    const generated = 'src/generated/repo-manifest.json';
+    const mappings = [
+      { from: 'packages/template-atlas/src', to: 'src' },
+      { from: 'packages/template-atlas/public', to: 'public' },
+      { from: 'packages/template-atlas/canvas.html', to: 'canvas.html' },
+    ];
+    const manifest: RepoManifest = {
+      configRaw: null, authoredContent: {}, readme: null, issues: [], pullRequests: [], commits: [], generatedAt: '',
+      tree: [
+        { path: 'packages/template-atlas/src/views/ReadingView.tsx', type: 'blob' },
+        { path: 'packages/template-atlas/public/favicon.svg', type: 'blob' },
+        { path: 'packages/template-atlas/canvas.html', type: 'blob' },
+        { path: 'src', type: 'tree' },
+        { path: 'src/generated', type: 'tree' },
+        { path: generated, type: 'blob' },
+      ],
+    };
+    const load = (source: ManifestSource) => loadKnowledgeBase(DEFAULT_CONFIG, { source, pathMappings: mappings });
+
+    it('excludes the generated file and newly empty ancestors before mapping without changing the manifest', async () => {
+      await expect(load(new ManifestSource(manifest, DEFAULT_CONFIG)))
+        .rejects.toThrow('pathMappings collision: logical directory "src" has multiple physical source directories');
+      const source = new ManifestSource(manifest, DEFAULT_CONFIG, { excludeTreeFiles: [generated] });
+      const graph = await load(source);
+      expect(graph.nodes.some(node => node.id === 'file-src/views/ReadingView.tsx')).toBe(true);
+      expect((await source.getRepoData()).tree).toEqual(manifest.tree.slice(0, 3));
+      expect((await source.retrieve({})).map(resource => resource.href)).not.toContain(`git://${DEFAULT_CONFIG.source.repo}/${generated}`);
+      expect(manifest.tree).toHaveLength(6);
+    });
+
+    it('does not hide other physical files or directories under excluded ancestors', async () => {
+      for (const extra of [
+        { path: 'src/real.ts', type: 'blob' as const },
+        { path: 'src/empty', type: 'tree' as const },
+        { path: 'src/generated/real.ts', type: 'blob' as const },
+        { path: 'src/generated/deep/nested/real.ts', type: 'blob' as const },
+      ]) {
+        const source = new ManifestSource(
+          { ...manifest, tree: [...manifest.tree, extra] }, DEFAULT_CONFIG, { excludeTreeFiles: [generated] },
+        );
+        await expect(load(source))
+          .rejects.toThrow('pathMappings collision: logical directory "src" has multiple physical source directories');
+        expect((await source.getRepoData()).tree).toContainEqual(extra);
+        expect((await source.getRepoData()).tree).toContainEqual({ path: 'src', type: 'tree' });
+        if (extra.path.startsWith('src/generated/')) {
+          expect((await source.getRepoData()).tree).toContainEqual({ path: 'src/generated', type: 'tree' });
+        }
+      }
+    });
+
+    it('keeps genuine duplicate file collisions and does not prune unrelated empty directories', async () => {
+      const input: RepoManifest = {
+        ...manifest,
+        tree: [
+          ...manifest.tree,
+          { path: 'src/views/ReadingView.tsx', type: 'blob' },
+          { path: 'empty', type: 'tree' },
+        ],
+      };
+      const source = new ManifestSource(input, DEFAULT_CONFIG, { excludeTreeFiles: [generated, 'missing.json'] });
+      const paths = (await source.getRepoData()).tree.map(item => item.path);
+      expect(paths).toContain('empty');
+      expect(paths).toContain('src');
+      expect(paths).not.toContain('src/generated');
+      await expect(load(source)).rejects.toThrow(/pathMappings collision/);
+    });
+
+    it('matches exact blob paths only and leaves other manifest fields untouched', async () => {
+      const input: RepoManifest = {
+        ...manifest,
+        authoredContent: { [generated]: 'content' },
+        tree: [
+          { path: 'src', type: 'tree' },
+          { path: 'src/generated', type: 'tree' },
+          { path: generated, type: 'blob' },
+          { path: `${generated}.backup`, type: 'blob' },
+        ],
+      };
+      const source = new ManifestSource(input, DEFAULT_CONFIG, { excludeTreeFiles: [generated] });
+      const data = await source.getRepoData();
+      expect(data.tree).toEqual(input.tree.filter(item => item.path !== generated));
+      expect(data.authoredContent).toEqual(input.authoredContent);
+      expect(await source.get(`git://${DEFAULT_CONFIG.source.repo}/${generated}`)).toBeUndefined();
+    });
+
+    it('does not remove directories when the excluded blob is absent', async () => {
+      const input: RepoManifest = {
+        ...manifest,
+        tree: [{ path: 'src', type: 'tree' }, { path: 'src/generated', type: 'tree' }],
+      };
+      const source = new ManifestSource(input, DEFAULT_CONFIG, { excludeTreeFiles: [generated] });
+      expect((await source.getRepoData()).tree).toEqual(input.tree);
+    });
+
+    it('only removes named blobs and ancestor directories made empty by those removals', async () => {
+      const input: RepoManifest = {
+        ...manifest,
+        tree: [
+          { path: 'src', type: 'tree' },
+          { path: 'src/generated', type: 'tree' },
+          { path: 'src/generated/nested', type: 'tree' },
+          { path: generated, type: 'blob' },
+          { path: 'src/generated/nested/second.json', type: 'blob' },
+          { path: 'src/generated/keep', type: 'tree' },
+          { path: 'unrelated/empty', type: 'tree' },
+        ],
+      };
+      const source = new ManifestSource(input, DEFAULT_CONFIG, {
+        excludeTreeFiles: [generated, 'src/generated/nested/second.json', 'src/generated/keep'],
+      });
+      expect((await source.getRepoData()).tree).toEqual([
+        { path: 'src', type: 'tree' },
+        { path: 'src/generated', type: 'tree' },
+        { path: 'src/generated/keep', type: 'tree' },
+        { path: 'unrelated/empty', type: 'tree' },
+      ]);
+    });
   });
 
   it('possibleAffordances advertises read only (no staging area)', () => {

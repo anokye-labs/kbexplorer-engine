@@ -11,12 +11,14 @@
  * output lives in `build-manifest-golden.test.ts`.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FileSystemSource } from '../filesystem-source';
 import { GitHubApiSource } from '../github-api-source';
 import { buildManifest } from '../build-manifest';
+import { ManifestSource } from '../manifest-source';
+import type { RepoManifest } from '../repo-manifest';
 import { DEFAULT_CONFIG } from '../../default-config';
 
 describe('buildManifest — local (FileSystemSource) assembly', () => {
@@ -44,6 +46,10 @@ describe('buildManifest — local (FileSystemSource) assembly', () => {
     expect(manifest.generatedAt).toBe('2024-01-01T00:00:00.000Z');
     expect(manifest.readme).toBe('# Readme\n');
     expect(manifest.authoredContent['content/alpha.md']).toContain('# Alpha');
+    expect(manifest.contentOrigins).toEqual({
+      'content/alpha.md': 'local',
+      'README.md': 'local',
+    });
     expect(manifest.tree.some(t => t.path === 'content/alpha.md')).toBe(true);
     expect(manifest.structuralFiles?.['.github/CODEOWNERS']).toContain('@owner');
 
@@ -82,6 +88,48 @@ describe('buildManifest — local (FileSystemSource) assembly', () => {
     // issue calls out as legitimately volatile when left to its default.
     expect(JSON.stringify(first)).toBe(JSON.stringify(second));
   });
+
+  it('keeps local origins after JSON serialization and a cold-start manifest roundtrip', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kbe-origins-'));
+    try {
+      await mkdir(join(dir, 'content'));
+      await mkdir(join(dir, 'assets'));
+      await writeFile(join(dir, 'content', 'guide.md'), '# Guide\n![Guide](../assets/guide.png)\n');
+      await writeFile(join(dir, 'content', 'shared.md'), '# Shared\n![Guide](../assets/guide.png)\n');
+      await writeFile(join(dir, 'assets', 'guide.png'), 'image fixture');
+      await writeFile(join(dir, 'README.md'), '# Readme');
+      const original = await buildManifest(new FileSystemSource(dir), { generatedAt: 'fixed' });
+      await rm(join(dir, 'content', 'guide.md'));
+      const restored: RepoManifest = JSON.parse(JSON.stringify(original));
+      const source = new ManifestSource(restored, DEFAULT_CONFIG);
+      const rebuilt = await buildManifest(source, { generatedAt: 'fixed' });
+      expect(rebuilt.contentOrigins).toEqual({
+        'content/guide.md': 'local',
+        'content/shared.md': 'local',
+        'README.md': 'local',
+      });
+      expect(rebuilt.authoredContent).toEqual(original.authoredContent);
+      expect(await readFile(join(dir, 'assets', 'guide.png'), 'utf8')).toBe('image fixture');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([undefined, {}, { 'README.md': 'snapshot' as const }])(
+    'preserves absent, empty and partial origins without inferring local authority: %j',
+    async origins => {
+      const manifest = await buildManifest(new FileSystemSource(root));
+      delete manifest.contentOrigins;
+      if (origins !== undefined) manifest.contentOrigins = origins;
+      const restored: RepoManifest = JSON.parse(JSON.stringify(manifest));
+      const source = new ManifestSource(restored, DEFAULT_CONFIG);
+      const data = await source.getRepoData();
+      const rebuilt = await buildManifest(source);
+      expect(data.contentOrigins).toEqual(origins);
+      expect(rebuilt.contentOrigins).toEqual(origins);
+      expect(Object.hasOwn(rebuilt, 'contentOrigins')).toBe(origins !== undefined);
+    },
+  );
 });
 
 describe('buildManifest — remote (GitHubApiSource) assembly', () => {
@@ -119,6 +167,13 @@ describe('buildManifest — remote (GitHubApiSource) assembly', () => {
 
     expect(manifest.configRaw).toBe('title: Remote\n');
     expect(manifest.readme).toBe('# Remote Readme\n');
+    expect(manifest.contentOrigins).toEqual({
+      'content/a.md': 'snapshot',
+      'README.md': 'snapshot',
+    });
+    const restored: RepoManifest = JSON.parse(JSON.stringify(manifest));
+    expect((await buildManifest(new ManifestSource(restored, DEFAULT_CONFIG))).contentOrigins)
+      .toEqual(manifest.contentOrigins);
     expect(manifest.issues).toHaveLength(1);
     expect(manifest.commits).toEqual([{ sha: 'abc123', commit: { message: 'init', author: { name: 'a', date: '2024-01-01T00:00:00.000Z' } }, html_url: 'https://x/commit/abc123' }]);
 
@@ -177,6 +232,7 @@ describe('buildManifest — remote (GitHubApiSource) assembly', () => {
       nodemapFiles: { 'src/a.ts': 'export const a = 1;\n' },
       nodemapDirs: {},
     });
+    expect((await src.getRepoData()).contentOrigins).toEqual({});
 
     const manifest = await buildManifest(src);
     expect(manifest.branches).toEqual([{ name: 'main', protected: true }]);

@@ -15,6 +15,38 @@ import { globToRegex } from '../glob';
 import type { RepoManifest } from './repo-manifest';
 import type { RepoData, RepoSource } from './repo-data';
 
+export interface ManifestSourceOptions {
+  /**
+   * Exact physical blob paths to omit from the file tree. Directories emptied
+   * by these omissions are also removed; other manifest data is unchanged.
+   */
+  excludeTreeFiles?: readonly string[];
+}
+
+function excludeTreeFiles(tree: RepoManifest['tree'], excluded: readonly string[]): RepoManifest['tree'] {
+  const paths = new Set(excluded);
+  const candidates = new Set<string>();
+  const remaining = tree.filter(item => {
+    if (item.type !== 'blob' || !paths.has(item.path)) return true;
+    let slash = item.path.lastIndexOf('/');
+    while (slash !== -1) {
+      candidates.add(item.path.slice(0, slash));
+      slash = item.path.lastIndexOf('/', slash - 1);
+    }
+    return false;
+  });
+  const nonempty = new Set<string>();
+  for (const item of remaining) {
+    if (item.type === 'tree' && candidates.has(item.path)) continue;
+    let slash = item.path.lastIndexOf('/');
+    while (slash !== -1) {
+      nonempty.add(item.path.slice(0, slash));
+      slash = item.path.lastIndexOf('/', slash - 1);
+    }
+  }
+  return remaining.filter(item => item.type !== 'tree' || !candidates.has(item.path) || nonempty.has(item.path));
+}
+
 export class ManifestSource implements RepoSource {
   readonly id = 'manifest';
   readonly name = 'Repo Manifest';
@@ -23,10 +55,14 @@ export class ManifestSource implements RepoSource {
 
   private readonly manifest: RepoManifest;
   private readonly config: KBConfig;
+  private readonly tree: RepoManifest['tree'];
 
-  constructor(manifest: RepoManifest, config: KBConfig) {
+  constructor(manifest: RepoManifest, config: KBConfig, options: ManifestSourceOptions = {}) {
     this.manifest = manifest;
     this.config = config;
+    this.tree = options.excludeTreeFiles?.length
+      ? excludeTreeFiles(manifest.tree, options.excludeTreeFiles)
+      : manifest.tree;
   }
 
   async getRepoData(): Promise<RepoData> {
@@ -38,7 +74,7 @@ export class ManifestSource implements RepoSource {
 
     const data: RepoData = {
       repo: this.config.source.repo,
-      tree: manifest.tree as GHTreeItem[],
+      tree: this.tree as GHTreeItem[],
       authoredContent: manifest.authoredContent,
       nodemapRaw: manifest.nodemapRaw ?? null,
       listFiles,
@@ -58,6 +94,7 @@ export class ManifestSource implements RepoSource {
     // exactOptionalPropertyTypes, which rejects an explicit `undefined` value
     // for these optional targets.
     if (manifest.nodemapFiles !== undefined) data.nodemapFiles = manifest.nodemapFiles;
+    if (manifest.contentOrigins !== undefined) data.contentOrigins = manifest.contentOrigins;
     if (manifest.nodemapDirs !== undefined) {
       data.nodemapDirs = manifest.nodemapDirs as Record<string, GHTreeItem[]>;
     }
@@ -74,7 +111,7 @@ export class ManifestSource implements RepoSource {
     const out: Resource[] = [];
 
     if (!kind || kind === 'file' || kind === 'tree') {
-      for (const item of this.manifest.tree) {
+      for (const item of this.tree) {
         if (kind === 'file' && item.type !== 'blob') continue;
         if (kind === 'tree' && item.type !== 'tree') continue;
         out.push(this.fileResource(item));

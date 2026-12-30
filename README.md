@@ -178,6 +178,19 @@ passing `[]`, changes nothing.
   directory. Keep build output that copies a logical file under a mapped prefix
   out of the scanned tree; `.gitignore` is not consulted by `FileSystemSource`.
 
+For a generated manifest whose tree includes the manifest file itself, opt in
+to excluding that exact physical file from the manifest's file tree:
+
+```ts
+const source = new ManifestSource(manifest, config, {
+  excludeTreeFiles: ['src/generated/repo-manifest.json'],
+});
+```
+
+Only listed blobs and their newly empty ancestor directories are removed from
+the tree before mapping. Other manifest data is unchanged, and collisions
+among remaining paths still fail. The original manifest is not modified.
+
 ### Browser loading
 
 For GitHub loading, import the dedicated browser entry when bundling for a browser:
@@ -269,6 +282,57 @@ string or `null`) and `listDir(dir)` (returning immediate repo-relative
 respective operations; a missing required tree file rejects loading. Optional
 reads treat errors as missing, while directory-listing errors propagate. The
 source caches the first result.
+
+### Manifest content origins
+
+`RepoData` and `RepoManifest` optionally carry
+`contentOrigins: Record<string, 'local' | 'snapshot'>` (the `ContentOrigin`
+type is exported from `./sources`). Keys are normalized **physical** paths
+relative to the repository root, using `/` with no leading slash or `.`/`..`
+segments. They include authored Markdown and `README.md`; root-scan Markdown
+such as `guide.md` is not implicitly under `content/`. Path mappings never
+transform these keys.
+
+```json
+{
+  "contentOrigins": {
+    "content/guide.md": "local",
+    "README.md": "local",
+    "notes/archive.md": "snapshot"
+  }
+}
+```
+
+`local` records native host-filesystem acquisition at generation time.
+`snapshot` records content whose availability does not depend on a current
+host file. A missing map or entry means **unknown**, not either origin and
+not a privacy-safety guarantee. Default `FileSystemSource` reads mark acquired
+Markdown and README as `local`, even with a pinned or hidden tree. Providing
+`readFile` omits the map: custom/injected reads cannot establish native host
+acquisition. A custom `RepoSource` may explicitly supply origins when known.
+`GitHubApiSource` marks acquired content and README as `snapshot`.
+
+`buildManifest` serializes the supplied map without inferring missing entries;
+`ManifestSource` preserves it on read, including entries for paths no longer
+on disk. Hybrid `augmentFrom` retains only the primary content's origins.
+This is acquisition metadata, not graph provenance or a media authorization API.
+
+A portable manifest's `local` entry **does not bind it to the consumer's
+current host root**: manifests can be copied to another checkout or machine.
+Consumers must establish that authority independently and explicitly; an
+unbound `local` entry must be treated as unknown for missing-file policy.
+With that binding, a missing local-authoritative guide cannot legitimize
+its referenced image, including on cold start or restart after deletion.
+An intentionally snapshot-only guide can still legitimize its image.
+References must be unioned across eligible public documents (another public
+document can legitimize a shared image); `public/` remains independently public.
+Engine itself does not implement these consumer serving decisions.
+
+Deployment requires a released Engine with this contract, upgraded producers
+and consumers, and regenerated manifests. Legacy/unknown origins require an
+explicit migration or operator policy; never infer authority from source id,
+tree, authored content, config, or current file existence. This metadata adds
+no user-facing setting or implicit current-root authority binding.
 
 ## Recipes
 
