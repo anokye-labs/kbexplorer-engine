@@ -216,12 +216,6 @@ export async function buildManifest(
     };
   }
 
-  if (policy) {
-    const isPrivate = data.repoMetadata?.private;
-    const isPublic = options.repositoryIsPublic ?? (typeof isPrivate === 'boolean' ? !isPrivate : undefined);
-    data = applyRulesForEveryone(data, policy, isPublic, readThemeFilePath(options.configRaw));
-  }
-
   let configRaw = options.configRaw ?? null;
   if (policy && configRaw) {
     const shared = omitSiteAccess(configRaw);
@@ -233,12 +227,20 @@ export async function buildManifest(
       ...data,
       authoredContent: filesWithoutRules(data.authoredContent),
       readme: data.readme && withoutRules(data.readme),
+      nodemapRaw: data.nodemapRaw && withoutRules(data.nodemapRaw),
+      structuredNodeMapRaw: data.structuredNodeMapRaw && withoutRules(data.structuredNodeMapRaw),
       structuralFiles: filesWithoutRules(data.structuralFiles),
       contentModel: data.contentModel && { ...data.contentModel, files: filesWithoutRules(data.contentModel.files) },
       ...(data.nodemapFiles ? { nodemapFiles: filesWithoutRules(data.nodemapFiles) } : {}),
       ...(data.themeFileRaw ? { themeFileRaw: withoutRules(data.themeFileRaw) } : {}),
     };
     configRaw = shared;
+  }
+
+  if (policy) {
+    const isPrivate = data.repoMetadata?.private;
+    const isPublic = options.repositoryIsPublic ?? (typeof isPrivate === 'boolean' ? !isPrivate : undefined);
+    data = applyRulesForEveryone(data, policy, isPublic, readThemeFilePath(options.configRaw));
   }
 
   const manifest: RepoManifest = {

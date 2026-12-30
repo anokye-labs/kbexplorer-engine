@@ -407,6 +407,25 @@ describe('manifest', () => {
     },
   );
 
+  it.each([
+    ['content/**/internal/**', false], ['[content/open.md, "**/inter*/*"]', false], ['content/**', true], ['other/**', true],
+  ])('keeps a structured map with the glob %s: %s', async (glob, kept) => {
+    const yamlGlob = glob.startsWith('[') ? glob : `"${glob}"`;
+    const structuredNodeMapRaw = `rules:\n  - { type: Plan, glob: ${yamlGlob} }\n`;
+    const manifest = await build(repoData(false, { structuredNodeMapRaw, structuralFiles: {}, tree: [blob('content/open.md'), blob('content/internal/plan.md')] }));
+    expect(manifest.structuredNodeMapRaw).toBe(kept ? structuredNodeMapRaw : undefined);
+  });
+
+  it('ships no rules in a map that copies the config', async () => {
+    const configRaw = `${EXAMPLE}nodes: []\n`;
+    const manifest = await build(repoData(false, { nodemapRaw: configRaw, structuredNodeMapRaw: configRaw, structuralFiles: {}, tree: [], authoredContent: {} }), { configRaw });
+    expect(manifest.nodemapRaw).toBe(manifest.configRaw);
+    expect(manifest.structuredNodeMapRaw).toBe(manifest.configRaw);
+
+    const hidden = `${EXAMPLE}nodes: [{ id: x, title: ${SECRET}, file: content/internal/plan.md }]\n`;
+    expect((await build(repoData(false, { nodemapRaw: hidden }), { configRaw: hidden })).nodemapRaw).not.toMatch(/PHRASE-THAT|internal/);
+  });
+
   it.each([['nodemap', 'nodemapRaw'], ['structured-node-map', 'structuredNodeMapRaw']] as const)(
     'reads a label in %s',
     async (name, field) => {

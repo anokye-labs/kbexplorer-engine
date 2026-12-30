@@ -301,6 +301,23 @@ function filterNodemap(raw: string, knownPaths: string[], isVisible: (path: stri
   return !changed && nodes.length === map.nodes.length ? raw : yaml.stringify({ ...map, nodes });
 }
 
+/** Whether a structured map has a glob that selects only hidden files, or can't be read. */
+function hasHiddenGlob(raw: string, knownPaths: string[], isVisible: (path: string) => boolean): boolean {
+  let map: unknown;
+  try {
+    map = yaml.parse(raw);
+  } catch {
+    return true;
+  }
+  const rules = isRecord(map) && Array.isArray(map.rules) ? map.rules : [];
+  return rules.flatMap(rule => (isRecord(rule) ? rule.glob : [])).some(glob => {
+    if (typeof glob !== 'string') return false;
+    const pattern = globToRegex(glob);
+    const selected = knownPaths.filter(path => pattern.test(path));
+    return selected.length > 0 && !selected.some(isVisible);
+  });
+}
+
 /**
  * Keep only what `reader` may see. Everything that names a hidden file goes with
  * it: its text, tree entry, folder listing and nodemap entry. Text that other
@@ -387,13 +404,15 @@ export function applySiteAccess<T extends Snapshot>(
   if (!keepRepository) omittedKinds.push('repository');
 
   // The map describes structural files and can name any other. It goes when a
-  // structural file does, fetched or not, or when its text names something hidden.
+  // structural file does, fetched or not, or when its text names something hidden
+  // or a glob selects only hidden files.
   const hiddenNames = [
     ...omittedPaths,
     ...[...parentFolders([...omittedPaths])].filter(folder => !visibleFolders.has(folder)).map(folder => `${folder}/`),
   ];
   const mapNamesHidden = [...omittedPaths].some(path => /(?:^|\/)(?:\.github\/|CODEOWNERS$)/.test(path))
-    || hiddenNames.some(name => data.structuredNodeMapRaw?.includes(name));
+    || hiddenNames.some(name => data.structuredNodeMapRaw?.includes(name))
+    || hasHiddenGlob(data.structuredNodeMapRaw ?? '', knownPaths, isVisible);
   const structuredNodeMapRaw =
     !mapNamesHidden && structuredMapNames.every(isVisible)
       ? data.structuredNodeMapRaw
