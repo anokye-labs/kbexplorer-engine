@@ -35,7 +35,7 @@ import type { GraphProvider, ProviderResult } from '../providers';
 import type { KBConfig, KBNode, KBEdge } from '@anokye-labs/kbexplorer-core';
 import { assignIdentity } from '../identity';
 import { isRichAuthoredMarkdown } from './rich-markdown/detect';
-import { coerceAccessLabel } from '../access';
+import { readAccessLabel } from '../access';
 import { readDocumentAccessLabel } from '../parser';
 
 const PROVIDER_ID = 'authored-rich-markdown';
@@ -155,7 +155,7 @@ export function adaptIngestedNode(ingested: IngestedNode): KBNode {
   }
   // The package leaves the label in the frontmatter bag; the access gate only
   // reads `node.access`.
-  const access = coerceAccessLabel(frontmatter.access);
+  const access = readAccessLabel(frontmatter.access);
   if (access) node.access = access;
   if (ingested.sourceFile != null) node.sourceFile = ingested.sourceFile;
 

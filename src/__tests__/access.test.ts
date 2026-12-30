@@ -131,6 +131,10 @@ describe('document access labels', () => {
     expect(isAccessWithheld(parseMarkdownFile('content/d.md', doc('private')))).toBe(true);
   });
 
+  it('keeps showing a custom classification, even one spelled `private`', () => {
+    expect(isAccessWithheld(parseMarkdownFile('content/d.md', doc('{ classification: private }')))).toBe(false);
+  });
+
   it('reads the label of a document that starts with a byte-order mark', () => {
     expect(isAccessWithheld(parseMarkdownFile('content/bom.md', `\uFEFF${doc('restricted')}`))).toBe(true);
   });
@@ -140,6 +144,9 @@ describe('document access labels', () => {
     try {
       expect(isAccessWithheld(parseMarkdownFile('content/typo.md', doc('[restricted]')))).toBe(false);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('content/typo.md'));
+      const invalidYaml = '---\ntitle: Foo: Bar\naccess: restricted\n---\nBody.\n';
+      expect(isAccessWithheld(parseMarkdownFile('content/yaml.md', invalidYaml))).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('content/yaml.md'));
       warn.mockClear();
       for (const access of ['restricted', 'partner-only', '{ visibility: private }', '{}', '']) {
         parseMarkdownFile('content/fine.md', doc(access));
