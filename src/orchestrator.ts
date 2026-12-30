@@ -44,7 +44,7 @@ export async function orchestrate(
 ): Promise<KBGraph> {
   const allNodes = await collectProviderNodes(registry, config);
   const clusters = extractClusters(filterAccessWithheld(allNodes), config);
-  return buildGraph(allNodes, clusters);
+  return buildGraph(allNodes, clusters, config.identity);
 }
 
 /**
@@ -63,5 +63,5 @@ export async function orchestrateWithTransforms(
   const allNodes = await collectProviderNodes(registry, config);
   const transformed = applyTransforms(allNodes, ctx, transforms);
   const clusters = extractClusters(filterAccessWithheld(transformed), config);
-  return buildGraph(transformed, clusters);
+  return buildGraph(transformed, clusters, config.identity);
 }

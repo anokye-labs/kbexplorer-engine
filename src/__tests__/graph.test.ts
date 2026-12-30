@@ -48,6 +48,103 @@ describe('buildGraph', () => {
     expect(graph.related['a']!).toEqual(expect.arrayContaining(['b', 'c']));
   });
 
+  describe('connections by address', () => {
+    const edgesOf = (nodes: KBNode[], identity?: Parameters<typeof buildGraph>[2]) =>
+      buildGraph(nodes, clusters, identity).edges.map(e => `${e.from}>${e.to}`);
+    const from = (to: string) => makeNode('a', { connections: [conn(to, { relation: 'leads' })] });
+
+    it.each([
+      ['an identity', 'kg://docs/t', { identity: 'kg://docs/t' }, undefined],
+      ['an authored identity', 'urn://x/t', { identity: 'urn://x/t' }, undefined],
+      ['a canonical authored identity', 'urn:content:target', { identity: 'urn:content:target' }, undefined],
+      ['an id behind the default scheme', 'kg://target', {}, undefined],
+      ['an id behind the configured scheme', 'org-kb://target', {}, { scheme: 'org-kb' }],
+      ['an id behind the configured authority', 'kg://docs/target', {}, { authority: 'docs' }],
+      ['an id behind a source authority', 'kg://dir/target', {}, { sourceAuthorities: { people: 'dir' } }],
+    ])('resolves %s', (_name, to, overrides, identity) => {
+      const nodes = [from(to), makeNode('target', overrides)];
+      expect(edgesOf(nodes, identity)).toEqual(['a>target']);
+      expect(nodes[0]!.connections[0]).toMatchObject({ to: 'target', relation: 'leads' });
+    });
+
+    it('prefers a node whose id is the address itself', () => {
+      expect(edgesOf([from('kg://target'), makeNode('target'), makeNode('kg://target')])).toContain('a>kg://target');
+    });
+
+    it('resolves a canonical identity alongside an address and a plain id', () => {
+      const nodes = [
+        makeNode('a', { connections: [conn('kg://other'), conn('urn:content:target'), conn('plain')] }),
+        makeNode('other'),
+        makeNode('target', { identity: 'urn:content:target' }),
+        makeNode('plain'),
+      ];
+      const graph = buildGraph(nodes, clusters);
+      expect(graph.edges).toEqual(expect.arrayContaining([
+        expect.objectContaining({ from: 'a', to: 'target', source: 'frontmatter' }),
+        expect.objectContaining({ from: 'a', to: 'other', source: 'frontmatter' }),
+        expect.objectContaining({ from: 'a', to: 'plain', source: 'frontmatter' }),
+      ]));
+      expect(nodes[0]!.connections.map(c => c.to)).toEqual(['other', 'target', 'plain']);
+    });
+
+    it('prefers an exact node id over a canonical identity match', () => {
+      expect(edgesOf([
+        from('urn:content:target'),
+        makeNode('target', { identity: 'urn:content:target' }),
+        makeNode('urn:content:target'),
+      ])).toContain('a>urn:content:target');
+    });
+
+    it.each(['kg://missing', 'other://target', 'kg://docs/target', 'urn:content:missing', 'URN:content:missing'])('reports %s, which names no node', to => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const nodes = [from(to), makeNode('target')];
+      expect(buildGraph(nodes, clusters).edges.every(e => e.source === 'inferred')).toBe(true);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`"a" links to "${to}"`));
+      warn.mockRestore();
+    });
+
+    it('stays quiet about web and file URLs and plain ids', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      for (const to of ['https://target', 'HTTP://x.dev', 'file:///x', 'missing']) buildGraph([from(to)], clusters);
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it.each(['kg://target', 'urn:content:target'])('does not link to a withheld node via %s', to => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      expect(edgesOf([from(to), makeNode('target', { identity: to, access: { classification: 'restricted' } })])).toEqual([]);
+      warn.mockRestore();
+    });
+
+    const restricted = { classification: 'restricted' } as const;
+
+    it.each([
+      ['identity', 'secret', 'kg://target', 'kg://target', undefined],
+      ['id', 'kg://target', undefined, 'kg://target', undefined],
+      ['id behind an authority', 'docs/target', undefined, 'kg://docs/target', { authority: 'docs' }],
+    ])('does not redirect a link away from the %s of a withheld node', (_name, id, owned, to, identity) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const nodes = [
+        from(to),
+        makeNode(id, { ...(owned ? { identity: owned } : {}), access: restricted }),
+        makeNode('target', { identity: 'urn:content:target' }),
+      ];
+      expect(buildGraph(nodes, clusters, identity).edges.every(e => e.source === 'inferred')).toBe(true);
+      expect(nodes[0]!.connections[0]!.to).toBe(to);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`"a" links to "${to}"`));
+      warn.mockRestore();
+    });
+
+    it('links to the visible owner of an identity shared with a withheld node', () => {
+      const nodes = [
+        from('kg://shared'),
+        makeNode('secret', { identity: 'kg://shared', access: restricted }),
+        makeNode('target', { identity: 'kg://shared' }),
+      ];
+      expect(edgesOf(nodes)).toEqual(['a>target']);
+    });
+  });
+
   it('stamps the resolved layer onto each node', () => {
     const nodes = [
       makeNode('file-node', { source: { type: 'file', path: 'src/file.ts' } }),
