@@ -9,6 +9,11 @@ an explicit runtime shim.
 
 TypeScript, built with `tsup` (ESM + CJS + `.d.ts`), tested with `vitest`.
 
+Two TypeScript versions are installed on purpose. `@typescript/native` is
+TypeScript 7 and provides the `tsc` command. `typescript` is TypeScript 6, which
+`tsup` needs to write the `.d.ts` files. Keep both names: npm decides which `tsc`
+wins from them.
+
 ## Build / Test
 
 ```bash

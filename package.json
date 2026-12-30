@@ -70,11 +70,12 @@
     "@types/node": "^26.6.11",
     "@types/sanitize-html": "^2.16.1",
     "@types/sql.js": "^1.4.11",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "@vitest/coverage-v8": "5.1.2",
     "jsdom": "^26.0.0",
     "oxlint": "^1.98.0",
     "tsup": "^9.0.0",
-    "typescript": "^5.7.2",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vitest": "^5.1.2"
   },
   "overrides": {
