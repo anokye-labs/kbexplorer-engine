@@ -91,7 +91,7 @@ function omitWithheldDocuments(data: RepoData): RepoData {
     files: omitWithheldFiles(data.contentModel.files),
   };
   for (const path of Object.keys(data.contentModel?.files ?? {})) {
-    if (!(path in contentModel!.files)) withheld.add(`${contentModel!.root}/${path}`);
+    if (!Object.hasOwn(contentModel!.files, path)) withheld.add(`${contentModel!.root}/${path}`);
   }
   if (withheld.size === 0) return data;
 
