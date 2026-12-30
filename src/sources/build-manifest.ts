@@ -47,6 +47,7 @@
  * re-implementing the template script's nodemap-collection logic itself,
  * which is out of this issue's scope: see the issue's "non-goals").
  */
+import { isDocumentWithheld, omitWithheldFiles } from '../parser';
 import type { RepoData, RepoPullRequest, RepoSource } from './repo-data';
 import type { RepoManifest } from './repo-manifest';
 
@@ -62,6 +63,62 @@ export interface BuildManifestOptions {
   generatedAt?: string;
   /** When set, overlay the live-GitHub fields from this source onto the primary-source manifest (hybrid: local content + live augmentation). */
   augmentFrom?: RepoSource;
+  /**
+   * Keep documents whose access label withholds them. Off by default: a manifest
+   * is usually bundled into a site, where anyone who can load the page can read
+   * all of it, including text the graph hides (#65). Turn it on only when
+   * everyone who can load the site may read every file, or for a manifest that
+   * is only validated: links to left-out documents look broken without them.
+   */
+  includeWithheld?: boolean;
+}
+
+/**
+ * Remove withheld documents, and every listing of their paths, from the bundle.
+ * Names that other files mention, such as a link or a nodemap title, stay.
+ */
+function omitWithheldDocuments(data: RepoData): RepoData {
+  const withheld = new Set<string>();
+  const contentMaps = [data.authoredContent, data.nodemapFiles ?? {}, data.structuralFiles];
+  if (data.readme !== null) contentMaps.push({ 'README.md': data.readme });
+  for (const files of contentMaps) {
+    for (const [path, raw] of Object.entries(files)) {
+      if (!withheld.has(path) && isDocumentWithheld(path, raw)) withheld.add(path);
+    }
+  }
+  const contentModel = data.contentModel && {
+    ...data.contentModel,
+    files: omitWithheldFiles(data.contentModel.files),
+  };
+  for (const path of Object.keys(data.contentModel?.files ?? {})) {
+    if (!Object.hasOwn(contentModel!.files, path)) withheld.add(`${contentModel!.root}/${path}`);
+  }
+  if (withheld.size === 0) return data;
+
+  console.warn(
+    `[kbexplorer] Left ${withheld.size} access-restricted file${withheld.size === 1 ? '' : 's'} out of the manifest.`,
+  );
+  const keepFiles = <T>(files: Record<string, T>) =>
+    Object.fromEntries(Object.entries(files).filter(([path]) => !withheld.has(path)));
+  const keepItems = <T extends { path: string }>(items: T[]) => items.filter(({ path }) => !withheld.has(path));
+
+  return {
+    ...data,
+    authoredContent: keepFiles(data.authoredContent),
+    structuralFiles: keepFiles(data.structuralFiles),
+    contentModel,
+    tree: keepItems(data.tree),
+    readme: withheld.has('README.md') ? null : data.readme,
+    ...(data.contentOrigins ? { contentOrigins: keepFiles(data.contentOrigins) } : {}),
+    ...(data.nodemapFiles ? { nodemapFiles: keepFiles(data.nodemapFiles) } : {}),
+    ...(data.nodemapDirs
+      ? {
+          nodemapDirs: Object.fromEntries(
+            Object.entries(data.nodemapDirs).map(([dir, items]) => [dir, keepItems(items)]),
+          ),
+        }
+      : {}),
+  };
 }
 
 /** Drop the `RepoPullRequest`-only `user`/`assignees` fields the `RepoManifest` shape doesn't carry. */
@@ -88,7 +145,8 @@ export async function buildManifest(
   source: RepoSource,
   options: BuildManifestOptions = {},
 ): Promise<RepoManifest> {
-  const data: RepoData = await source.getRepoData();
+  const sourceData = await source.getRepoData();
+  const data = options.includeWithheld ? sourceData : omitWithheldDocuments(sourceData);
 
   const manifest: RepoManifest = {
     configRaw: options.configRaw ?? null,

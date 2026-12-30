@@ -7,7 +7,8 @@
  * template-only difference versus core's default-safe boundary: bespoke
  * classifications such as `bespoke-scheme` remain non-withheld, because the
  * template's current gate only withholds the known sensitive classifications
- * from the 0.3 label-only contract.
+ * from the 0.3 label-only contract. The short form `access: private` isn't a
+ * custom classification: it means the built-in `private` visibility (#66).
  */
 import {
   DEFAULT_ACCESS_EXCLUSION,
@@ -32,8 +33,10 @@ const TEMPLATE_SENSITIVE_VISIBILITIES = new Set(['private']);
 const TEMPLATE_KNOWN_CLASSIFICATIONS = new Set(['public', 'internal', 'confidential', 'restricted', 'unknown']);
 const TEMPLATE_CORE_EXCLUSION = resolveAccessExclusion(DEFAULT_ACCESS_EXCLUSION);
 
-function normalizeAccessValue(value: unknown): KBAccessLabel | undefined {
-  return normalizeAccessLabel(value) ?? coerceAccessLabel(value);
+/** Read an authored `access` value. A bare string is a classification, except `private`. */
+export function readAccessLabel(value: unknown): KBAccessLabel | undefined {
+  if (typeof value === 'string' && value.trim().toLowerCase() === 'private') return { visibility: 'private' };
+  return parseAccessLabel(value) ?? coerceAccessLabel(value);
 }
 
 function isTemplateCoreExcluded(label: KBAccessLabel | undefined): boolean {
@@ -50,9 +53,13 @@ function isTemplateCoreExcluded(label: KBAccessLabel | undefined): boolean {
  * render + search. Absent label → `false` (public, unchanged).
  */
 export function isAccessWithheld(node: Pick<KBNode, 'access'>): boolean {
-  const access = node.access;
+  return isLabelWithheld(node.access);
+}
+
+/** The same rule for a label that isn't on a node yet. */
+export function isLabelWithheld(access: KBAccessLabel | undefined): boolean {
   if (!access) return false;
-  const label = normalizeAccessValue(access);
+  const label = readAccessLabel(access);
   if (!label) return false;
 
   const classification = label.classification?.trim().toLowerCase();

@@ -24,7 +24,7 @@ import { resolveGraphStoreOptions } from './store/config';
 import type { EngineEnv } from './env';
 import { buildProviderResultCacheKey } from './store/fingerprint';
 import type { SqliteByteStore } from './store/sqlite-runtime';
-import type { FileTreeOptions } from './parser';
+import { omitWithheldFiles, type FileTreeOptions } from './parser';
 import { planPathMapping, type PathMapping } from './path-mapping';
 import { globToRegex } from './glob';
 import { DEFAULT_TRANSFORMS } from './transforms';
@@ -117,13 +117,17 @@ export function registerProviders(
     })),
   ));
 
-  if (Object.keys(data.structuralFiles).length > 0) {
+  // Structural nodes carry no access label either, so drop withheld documents here.
+  const structuralFiles = omitWithheldFiles(data.structuralFiles);
+  if (Object.keys(structuralFiles).length > 0) {
     registry.register(new StructuralProvider(
-      data.structuralFiles, data.structuredNodeMapRaw, undefined, options.toLogicalPath,
+      structuralFiles, data.structuredNodeMapRaw, undefined, options.toLogicalPath,
     ));
   }
 
-  registry.register(new ContentModelProvider(data.contentModel));
+  registry.register(new ContentModelProvider(
+    data.contentModel && { ...data.contentModel, files: omitWithheldFiles(data.contentModel.files) },
+  ));
 }
 
 /**
