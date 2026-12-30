@@ -9,7 +9,7 @@
 import { renderSafeMarkdown } from './safe-markdown';
 import yaml from 'yaml';
 import type { KBNode, DisplayMode, NodeSource, Connection } from '@anokye-labs/kbexplorer-core';
-import { splitIntoSections } from './parser';
+import { isDocumentWithheld, splitIntoSections } from './parser';
 import type { GHTreeItem } from './github-types';
 
 // ── nodemap.yaml schema ─────────────────────────────────────
@@ -510,7 +510,7 @@ function deriveConnections(
  */
 export async function loadNodeMap(
   nodemapRaw: string,
-  readFile: (path: string) => Promise<string | null>,
+  readSource: (path: string) => Promise<string | null>,
   /**
    * Receives each entry's glob as declared. With path mappings, it should return
    * the physical paths whose physical or logical spelling matches.
@@ -528,6 +528,12 @@ export async function loadNodeMap(
 ): Promise<KBNode[]> {
   const map = yaml.parse(nodemapRaw) as NodeMap;
   if (!map?.nodes?.length) return [];
+
+  // These nodes carry no access label, so read a withheld file as missing.
+  const readFile = async (path: string): Promise<string | null> => {
+    const raw = await readSource(path);
+    return raw === null || isDocumentWithheld(path, raw) ? null : raw;
+  };
 
   const allNodes: KBNode[] = [];
   const entryNodeIds = new Map<string, string[]>();

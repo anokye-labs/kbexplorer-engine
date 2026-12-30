@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DEFAULT_CONFIG } from '../default-config';
 import { loadKnowledgeBase } from '../loader';
+import { loadNodeMap } from '../nodemap';
 import { buildManifest } from '../sources/build-manifest';
 import { FileSystemSource } from '../sources/filesystem-source';
 import { ManifestSource } from '../sources/manifest-source';
@@ -80,6 +81,26 @@ describe('every way a file can reach the page', () => {
     const manifest = await buildManifest(source());
     expect(JSON.stringify(manifest)).not.toContain(PHRASE);
     expect(Object.keys(manifest.contentModel?.files ?? {})).toContain('skills/demo.yaml');
+  });
+
+  it('keeps a withheld file out of a direct loadNodeMap call', async () => {
+    const nodes = await loadNodeMap(files['nodemap.yaml']!, async (path) => files[path] ?? null);
+    expect(nodes.map((n) => n.id)).toEqual(['merged']);
+    expect(JSON.stringify(nodes)).not.toContain(PHRASE);
+  });
+
+  it('leaves out a content-model file whose name is also an Object method', async () => {
+    const real = source();
+    const data = await real.getRepoData();
+    vi.spyOn(real, 'getRepoData').mockResolvedValue({
+      ...data,
+      readme: null,
+      authoredContent: {},
+      nodemapFiles: {},
+      contentModel: { root: 'content-model', files: { constructor: secret() } },
+    });
+    const manifest = await buildManifest(real);
+    expect(JSON.stringify(manifest)).not.toContain(PHRASE);
   });
 
   it('names a merged node after the first file it shows', async () => {
