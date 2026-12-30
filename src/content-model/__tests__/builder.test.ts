@@ -82,9 +82,9 @@ describe('content-model builder — node emission (T2.2 / #161)', () => {
   });
 
   it('merges a companion markdown body into the node content', () => {
-    const game = node(GUIDE);
-    expect(game.rawContent).toContain('Reader Guide owns');
-    expect(game.content).toContain('<');
+    const guide = node(GUIDE);
+    expect(guide.rawContent).toContain('Reader Guide owns');
+    expect(guide.content).toContain('<');
   });
 
   it('attaches the underlying source-of-truth file (path + raw + format) for PR write-back (F5 / #152)', () => {

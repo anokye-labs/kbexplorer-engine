@@ -254,8 +254,8 @@ describe('work-graph vocabulary — org-scoping (#233)', () => {
       ].join('\n'),
     });
     const g = buildContentModel(src);
-    const xTeam = 'kg://anokye-labs/teams/platform/cloud-ops';
-    expect(g.nodes.some(n => n.id === lid(xTeam))).toBe(true);
+    const platformTeam = 'kg://anokye-labs/teams/platform/cloud-ops';
+    expect(g.nodes.some(n => n.id === lid(platformTeam))).toBe(true);
   });
 
   it('system-of-record is authority-scoped (no org in URN)', () => {
