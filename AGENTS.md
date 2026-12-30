@@ -9,10 +9,12 @@ an explicit runtime shim.
 
 TypeScript, built with `tsup` (ESM + CJS + `.d.ts`), tested with `vitest`.
 
-Two TypeScript versions are installed on purpose. `@typescript/native` is
-TypeScript 7 and provides the `tsc` command. `typescript` is TypeScript 6, which
-`tsup` needs to write the `.d.ts` files. Keep both names: npm decides which `tsc`
-wins from them.
+Two TypeScript versions are installed on purpose. The `@typescript/native`
+package alias is TypeScript 7 and provides the `tsc` command.
+The `typescript` package alias is `@typescript/typescript6` and provides the
+`tsc6` command for TypeScript 6 compatibility; `tsup` uses TypeScript 6 to write
+the `.d.ts` files. Keep both aliases and commands distinct rather than relying
+on npm to arbitrate conflicting `tsc` binaries.
 
 ## Build / Test
 
