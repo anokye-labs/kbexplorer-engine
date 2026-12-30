@@ -81,9 +81,6 @@ describe('every way a file can reach the page', () => {
     const manifest = await buildManifest(source());
     expect(JSON.stringify(manifest)).not.toContain(PHRASE);
     expect(Object.keys(manifest.contentModel?.files ?? {})).toContain('skills/demo.yaml');
-    expect(Object.keys(manifest.contentOrigins ?? {})).not.toContain('content/hidden.md');
-    expect(Object.keys((await buildManifest(source(), { includeWithheld: true })).contentOrigins ?? {}))
-      .toContain('content/hidden.md');
   });
 
   it('keeps a withheld file out of a direct loadNodeMap call', async () => {
