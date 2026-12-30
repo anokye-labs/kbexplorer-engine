@@ -263,6 +263,7 @@ export async function buildManifest(
   if (data.releases.length > 0) manifest.releases = data.releases;
   if (data.repoMetadata) manifest.repoMetadata = data.repoMetadata;
   if (data.nodemapRaw !== null) manifest.nodemapRaw = data.nodemapRaw;
+  if (data.contentOrigins !== undefined) manifest.contentOrigins = data.contentOrigins;
   if (data.nodemapFiles !== undefined) manifest.nodemapFiles = data.nodemapFiles;
   if (data.nodemapDirs !== undefined) manifest.nodemapDirs = data.nodemapDirs;
   if (data.structuredNodeMapRaw !== null) manifest.structuredNodeMapRaw = data.structuredNodeMapRaw;

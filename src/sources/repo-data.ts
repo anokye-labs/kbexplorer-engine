@@ -24,6 +24,9 @@ export interface RepoSourceOptions {
   pathMappings?: PathMapping[];
 }
 
+/** Acquisition origin, not a binding to the consumer's current host root. */
+export type ContentOrigin = 'local' | 'snapshot';
+
 /** Pull request shape consumed by the work + person providers (superset). */
 export interface RepoPullRequest {
   number: number;
@@ -71,6 +74,14 @@ export interface RepoData {
   /** Physical inventory used for path mapping when `tree` is intentionally hidden. */
   pathMappingTree?: GHTreeItem[];
   authoredContent: Record<string, string>;
+  /**
+   * Origins keyed by normalized physical repo-relative Markdown paths (POSIX,
+   * no leading slash or dot segments), including `README.md`. Missing map or
+   * entry means unknown. `local` records native filesystem acquisition, not
+   * current-root authority; `snapshot` does not require a host file. Path
+   * mappings never rewrite these keys.
+   */
+  contentOrigins?: Record<string, ContentOrigin>;
   nodemapRaw: string | null;
   nodemapFiles?: Record<string, string>;
   nodemapDirs?: Record<string, GHTreeItem[]>;

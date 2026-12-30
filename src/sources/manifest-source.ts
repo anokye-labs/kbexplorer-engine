@@ -94,6 +94,7 @@ export class ManifestSource implements RepoSource {
     // exactOptionalPropertyTypes, which rejects an explicit `undefined` value
     // for these optional targets.
     if (manifest.nodemapFiles !== undefined) data.nodemapFiles = manifest.nodemapFiles;
+    if (manifest.contentOrigins !== undefined) data.contentOrigins = manifest.contentOrigins;
     if (manifest.nodemapDirs !== undefined) {
       data.nodemapDirs = manifest.nodemapDirs as Record<string, GHTreeItem[]>;
     }
