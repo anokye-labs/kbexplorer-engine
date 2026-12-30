@@ -195,16 +195,16 @@ function hasMalformedField(access: unknown): boolean {
 
 /**
  * What a file's own access label says. A label that can't be read is reported as
- * such, including one in broken frontmatter. Any file can be shown as Markdown, so
- * the extension matters only for frontmatter that is never closed: other formats,
- * such as YAML, can start with the same line.
+ * such, including one in frontmatter that is broken or never closed. Any file can
+ * be shown as Markdown, so the extension doesn't matter, except that a YAML file
+ * can open with the same line without having frontmatter.
  */
 export function readAccessLabelState(path: string, raw: string): 'none' | 'public' | 'labeled' | 'unreadable' {
   const text = `${raw.replace(/^\uFEFF/, '')}\n`;
   if (!/^---[ \t]*\r?\n/.test(text)) return 'none';
   const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)?.[1];
   if (frontmatter === undefined) {
-    return /\.(?:md|mdx|markdown)$/i.test(path) && ACCESS_KEY.test(text) ? 'unreadable' : 'none';
+    return !/\.ya?ml$/i.test(path) && ACCESS_KEY.test(text) ? 'unreadable' : 'none';
   }
   let data: unknown;
   try {
@@ -380,15 +380,20 @@ export function applySiteAccess<T extends Snapshot>(
     Object.fromEntries(Object.entries(files).filter(([path]) => isVisible(prefix + path)));
 
   const structuralFiles = keepFiles(data.structuralFiles);
-  const structuralComplete =
-    Object.keys(structuralFiles).length === Object.keys(data.structuralFiles).length;
   const keptModelFiles = keepFiles(modelFiles, modelPrefix);
   const keepRepository = data.repoMetadata === null || canSeeKind('repository');
   if (!keepRepository) omittedKinds.push('repository');
 
-  // The map can name any structural file, so it goes when one of them does.
+  // The map describes structural files and can name any other. It goes when a
+  // structural file does, fetched or not, or when its text names something hidden.
+  const hiddenNames = [
+    ...omittedPaths,
+    ...[...parentFolders([...omittedPaths])].filter(folder => !visibleFolders.has(folder)).map(folder => `${folder}/`),
+  ];
+  const mapNamesHidden = [...omittedPaths].some(path => /(?:^|\/)(?:\.github\/|CODEOWNERS$)/.test(path))
+    || hiddenNames.some(name => data.structuredNodeMapRaw?.includes(name));
   const structuredNodeMapRaw =
-    structuralComplete && isEitherVisible(['structured-node-map.yaml', 'structured-node-map.yml'])
+    !mapNamesHidden && isEitherVisible(['structured-node-map.yaml', 'structured-node-map.yml'])
       ? data.structuredNodeMapRaw
       : null;
   const nodemapRaw = data.nodemapRaw !== null && isEitherVisible(['nodemap.yaml', 'nodemap.yml'])

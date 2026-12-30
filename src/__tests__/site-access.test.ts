@@ -286,9 +286,21 @@ describe('manifest', () => {
     expect(warnings().includes('content/subject.md: left out')).toBe(!shown);
   });
 
+  it.each([
+    ['a workflow too large to fetch', '.github/workflows/big.yml', 'nodes: []', false],
+    ['a relocated CODEOWNERS file', 'packages/a/CODEOWNERS', 'nodes: []', false],
+    ['a file it names', 'vault/key.ts', 'rules: [{ match: vault/key.ts }]', false],
+    ['a folder it names', 'vault/key.ts', 'rules: [{ match: "vault/*" }]', false],
+    ['a file it doesn\'t name', 'vault/key.ts', 'nodes: []', true],
+  ])('checks the structured node map when a rule hides %s', async (_name, path, structuredNodeMapRaw, kept) => {
+    const data = repoData(false, { structuredNodeMapRaw, tree: [blob(path), blob('src/app.ts')] });
+    const manifest = await build(data, { configRaw: withRules([`rules: [{ path: ${path}, who: nobody }]`]) });
+    expect(manifest.structuredNodeMapRaw !== undefined).toBe(kept);
+  });
+
   it('reads labels whatever the extension, but not a plain YAML file as frontmatter', async () => {
     const manifest = await build(repoData(false, {
-      nodemapFiles: { 'docs/a.txt': `---\naccess: private\n---\n${SECRET}`, 'docs/b.yaml': '---\naccess: { default: x }\n' },
+      nodemapFiles: { 'docs/a.txt': `---\naccess: partner-only\n---\n${SECRET}`, 'docs/c.txt': `---\naccess: private\n${SECRET}`, 'docs/b.yaml': '---\naccess: { default: x }\n' },
     }));
     expect(Object.keys(manifest.nodemapFiles!)).toEqual(['docs/b.yaml']);
   });
