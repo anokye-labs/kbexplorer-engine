@@ -15,7 +15,7 @@ export function globToRegex(pattern: string, { wholeFolders = false } = {}): Reg
     } else if (c === '*' && pattern[i + 1] === '*') {
       re += '.*';
       i += 1;
-      if (pattern[i + 1] === '/') i += 1;
+      if (!wholeFolders && pattern[i + 1] === '/') i += 1;
     } else if (c === '*') {
       re += '[^/]*';
     } else if (c === '?') {

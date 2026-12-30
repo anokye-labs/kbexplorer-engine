@@ -120,6 +120,7 @@ describe('reading the rules', () => {
     expect(() => parseSiteAccessFromConfig('access:\n  rules: [\n')).toThrow('config.yaml');
     expect(() => parseSiteAccessFromConfig('{access: {default: nobody, rules: [}}')).toThrow('config.yaml');
     expect(parseSiteAccessFromConfig('title: [\n')).toBeNull();
+    expect(() => parseSiteAccessFromConfig('- access:\n    default: nobody\n')).toThrow('mapping');
     expect(parseSiteAccessFromConfig('just text')).toBeNull();
     expect(parseSiteAccessFromConfig(null)).toBeNull();
   });
@@ -157,6 +158,8 @@ describe('deciding', () => {
     ['docs/**/guide.md', 'docs/private-guide.md', false],
     ['**/guide.md', 'guide.md', true],
     ['**/guide.md', 'my-guide.md', false],
+    ['docs/team**/guide.md', 'docs/team-a/b/guide.md', true],
+    ['docs/team**/guide.md', 'docs/team-privateguide.md', false],
     ['docs/**', 'docs/a/b.md', true],
   ])('%s covers %s: %s', (path, file, covered) => {
     const audience = resolveSiteAudience({ default: 'nobody', rules: [{ path, who: 'everyone' }] }, 'docs', file);
@@ -272,6 +275,11 @@ describe('manifest', () => {
     expect(warnings().includes('content/subject.md: left out')).toBe(!shown);
   });
 
+  it('reads a label in frontmatter that is a list', async () => {
+    const authoredContent = { 'content/a.md': `---\n- access: restricted\n---\n${SECRET}` };
+    expect((await build(repoData(false, { authoredContent }))).authoredContent).toEqual({});
+  });
+
   it('reads a label in frontmatter that is never closed', async () => {
     const manifest = await build(repoData(false, {
       authoredContent: { 'content/a.md': `---\naccess: restricted\n\n${SECRET}`, 'content/b.md': '---\n\nA line above.' },
@@ -315,6 +323,24 @@ describe('manifest', () => {
     const nodemapRaw = `nodes:\n  - { id: x, title: ${SECRET}, file: content/internal/plan.md }\n  - { id: y, glob: "content/internal/*" }\n`;
     const manifest = await build(repoData(false, { nodemapRaw, tree: [], authoredContent: {} }));
     expect(manifest.nodemapRaw).toBe('nodes: []\n');
+  });
+
+  it('filters the copies a nodemap makes of itself, the structured map and the config', async () => {
+    const nodemapRaw = `nodes:\n  - { id: x, title: ${SECRET}, file: content/internal/plan.md }\n  - { id: y, file: nodemap.yaml }\n`;
+    const structuredNodeMapRaw = `nodes: [] # ${SECRET}\n`;
+    const manifest = await build(repoData(false, {
+      nodemapRaw,
+      structuredNodeMapRaw,
+      structuralFiles: { 'content/internal/CODEOWNERS': SECRET },
+      nodemapFiles: { 'nodemap.yaml': nodemapRaw, 'structured-node-map.yaml': structuredNodeMapRaw, 'content/config.yaml': EXAMPLE },
+    }));
+    expect(JSON.stringify(manifest)).not.toMatch(/PHRASE-THAT|internal|collaborators/);
+    expect(manifest.nodemapFiles).toEqual({ 'nodemap.yaml': manifest.nodemapRaw, 'content/config.yaml': manifest.configRaw });
+  });
+
+  it('names no hidden folder that a visible path only passes through', async () => {
+    const data = repoData(false, { nodemapFiles: { 'content/internal/../open.md': '# Open' } });
+    expect((await build(data)).tree.map(item => item.path)).not.toContain('content/internal');
   });
 
   it('ignores files a nodemap entry excludes', async () => {

@@ -213,8 +213,23 @@ export async function buildManifest(
     data = applyRulesForEveryone(data, policy, isPublic, readThemeFilePath(options.configRaw));
   }
 
+  let configRaw = options.configRaw ?? null;
+  if (policy && configRaw) {
+    const shared = omitSiteAccess(configRaw);
+    // The nodemap can list the config too.
+    if (data.nodemapFiles) {
+      data = {
+        ...data,
+        nodemapFiles: Object.fromEntries(
+          Object.entries(data.nodemapFiles).map(([path, raw]) => [path, raw === configRaw ? shared : raw]),
+        ),
+      };
+    }
+    configRaw = shared;
+  }
+
   const manifest: RepoManifest = {
-    configRaw: policy && options.configRaw ? omitSiteAccess(options.configRaw) : options.configRaw ?? null,
+    configRaw,
     authoredContent: data.authoredContent,
     tree: data.tree,
     readme: data.readme,

@@ -148,7 +148,9 @@ export function parseSiteAccessFromConfig(configRaw: string | null | undefined):
     if (ACCESS_KEY.test(configRaw)) fail('config.yaml', 'can\'t be read as YAML.');
     return null;
   }
-  return isRecord(config) ? parseSiteAccess(config.access) : null;
+  if (isRecord(config)) return parseSiteAccess(config.access);
+  if (ACCESS_KEY.test(configRaw)) fail('config.yaml', 'must be a mapping, not a list.');
+  return null;
 }
 
 /** Remove the `access` section, which names what a site holds back. */
@@ -201,12 +203,14 @@ export function readAccessLabelState(path: string, raw: string): 'none' | 'publi
   if (!/^---[ \t]*\r?\n/.test(text)) return 'none';
   const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)?.[1];
   if (frontmatter === undefined) return ACCESS_KEY.test(text) ? 'unreadable' : 'none';
-  let access: unknown;
+  let data: unknown;
   try {
-    access = (yaml.parse(frontmatter) as Record<string, unknown> | null)?.access;
+    data = yaml.parse(frontmatter);
   } catch {
-    return ACCESS_KEY.test(frontmatter) ? 'unreadable' : 'none';
+    // Handled below, like frontmatter that isn't a mapping.
   }
+  if (!isRecord(data)) return ACCESS_KEY.test(frontmatter) ? 'unreadable' : 'none';
+  const { access } = data;
   if (access === undefined || access === null || access === '') return 'none';
   const label = parseAccessLabel(access) ?? coerceAccessLabel(access);
   if (!label || hasMalformedField(access)) return 'unreadable';
@@ -359,7 +363,7 @@ export function applySiteAccess<T extends Snapshot>(
   const visible = new Set(visiblePaths);
   const omittedPaths = new Set(knownPaths.filter(path => !visible.has(path)));
   // A folder with nothing left to show would give away its name.
-  const visibleFolders = parentFolders(visiblePaths);
+  const visibleFolders = parentFolders(visiblePaths.map(path => canonicalPath(path) ?? path));
   const keepItems = (items: GHTreeItem[]) =>
     items.filter(({ type, path }) => (type === 'tree' ? visibleFolders.has(path) : isVisible(path)));
 
@@ -379,6 +383,22 @@ export function applySiteAccess<T extends Snapshot>(
   const keepRepository = data.repoMetadata === null || canSeeKind('repository');
   if (!keepRepository) omittedKinds.push('repository');
 
+  // The map can name any structural file, so it goes when one of them does.
+  const structuredNodeMapRaw =
+    structuralComplete && isEitherVisible(['structured-node-map.yaml', 'structured-node-map.yml'])
+      ? data.structuredNodeMapRaw
+      : null;
+  const nodemapRaw = data.nodemapRaw !== null && isEitherVisible(['nodemap.yaml', 'nodemap.yml'])
+    ? filterNodemap(data.nodemapRaw, knownPaths, isVisible)
+    : null;
+  // A nodemap can list itself or the structured map, which would ship the text unfiltered.
+  const nodemapFiles = Object.fromEntries(
+    Object.entries(keepFiles(data.nodemapFiles ?? {})).flatMap(([path, raw]) => {
+      const text = raw === data.nodemapRaw ? nodemapRaw : raw === data.structuredNodeMapRaw ? structuredNodeMapRaw : raw;
+      return text === null ? [] : [[path, text]];
+    }),
+  );
+
   return {
     data: {
       ...data,
@@ -387,18 +407,12 @@ export function applySiteAccess<T extends Snapshot>(
       authoredContent: keepFiles(data.authoredContent),
       readme: isVisible('README.md') ? data.readme : null,
       structuralFiles,
-      // The map can name any structural file, so it goes when one of them does.
-      structuredNodeMapRaw:
-        structuralComplete && isEitherVisible(['structured-node-map.yaml', 'structured-node-map.yml'])
-          ? data.structuredNodeMapRaw
-          : null,
+      structuredNodeMapRaw,
       contentModel: data.contentModel && Object.keys(keptModelFiles).length > 0
         ? { ...data.contentModel, files: keptModelFiles }
         : null,
-      nodemapRaw: data.nodemapRaw !== null && isEitherVisible(['nodemap.yaml', 'nodemap.yml'])
-        ? filterNodemap(data.nodemapRaw, knownPaths, isVisible)
-        : null,
-      ...(data.nodemapFiles ? { nodemapFiles: keepFiles(data.nodemapFiles) } : {}),
+      nodemapRaw,
+      ...(data.nodemapFiles ? { nodemapFiles } : {}),
       ...(data.nodemapDirs
         ? {
             nodemapDirs: Object.fromEntries(
