@@ -2,9 +2,12 @@
  * Graph engine: computes the knowledge graph from parsed nodes.
  * Builds edges, clusters, related nodes, and layout positions.
  */
-import type { KBNode, KBGraph, KBEdge, Cluster, EdgeType } from '@anokye-labs/kbexplorer-core';
+import type {
+  KBNode, KBGraph, KBEdge, Cluster, EdgeType, IdentityAddressingConfig,
+} from '@anokye-labs/kbexplorer-core';
+import { buildAddress, isAddress, parseAddress } from '@anokye-labs/kbexplorer-core';
 import { EDGE_TYPE_WEIGHTS, getEdgeWeight } from './edge-weights';
-import { filterAccessWithheld } from './access';
+import { filterAccessWithheld, isAccessWithheld } from './access';
 import { resolveNodeLayer } from './node-types/registry';
 
 /**
@@ -16,8 +19,18 @@ import { resolveNodeLayer } from './node-types/registry';
  * the network render, reading views, search index, or exports. Edges to a
  * withheld node drop with it (`buildEdges` only emits edges whose target is
  * in the node map). Unlabeled nodes are untouched.
+ *
+ * A connection may name its target by address (`kg://target`) instead of by id.
+ * It is resolved here, where every node is known; `addressing` is the knowledge
+ * base's `config.identity`.
  */
-export function buildGraph(nodes: KBNode[], clusters: Cluster[]): KBGraph {
+export function buildGraph(
+  nodes: KBNode[],
+  clusters: Cluster[],
+  addressing?: IdentityAddressingConfig,
+): KBGraph {
+  // Still needed by address resolution: a withheld node keeps its address.
+  const withheld = nodes.filter(isAccessWithheld);
   nodes = filterAccessWithheld(nodes);
   for (const node of nodes) {
     node.layer = resolveNodeLayer(node);
@@ -37,6 +50,7 @@ export function buildGraph(nodes: KBNode[], clusters: Cluster[]): KBGraph {
     }
     nodeMap.set(n.id, n);
   }
+  resolveAddressedConnections(nodes, nodeMap, withheld, addressing);
   const edges = buildEdges(nodes, nodeMap);
 
   // Connect orphan nodes to a cluster sibling or the hub
@@ -76,6 +90,63 @@ export function buildGraph(nodes: KBNode[], clusters: Cluster[]): KBGraph {
 
   const related = computeRelated(nodes, edges);
   return { nodes, edges, clusters, related };
+}
+
+/** Schemes whose addresses name something outside the graph. */
+const EXTERNAL_SCHEME_RE = /^(?:https?|ftp|file):/i;
+
+/** `urn:<namespace>:<body>` identities, which core's `isAddress` doesn't match. */
+const URN_RE = /^urn:/i;
+
+/**
+ * Point connections that name their target by address at that node's id: the node
+ * with that identity, else the node whose id is the address without its scheme
+ * and configured authority. An address that names no node is reported, because
+ * its edge is dropped. So is one owned by a withheld node, which must not fall
+ * through to an unrelated node.
+ */
+function resolveAddressedConnections(
+  nodes: KBNode[],
+  nodeMap: Map<string, KBNode>,
+  withheld: KBNode[],
+  addressing: IdentityAddressingConfig = {},
+): void {
+  // `null` marks an identity that only withheld nodes own.
+  const idByIdentity = new Map<string, string | null>();
+  for (const node of nodes) {
+    if (node.identity && !idByIdentity.has(node.identity)) idByIdentity.set(node.identity, node.id);
+  }
+  for (const node of withheld) {
+    if (node.identity && !idByIdentity.has(node.identity)) idByIdentity.set(node.identity, null);
+  }
+  const withheldIds = new Set(withheld.map(node => node.id));
+  const { scheme } = parseAddress(buildAddress('x', { scheme: addressing.scheme }));
+  const authorities = [addressing.authority, ...Object.values(addressing.sourceAuthorities ?? {})];
+
+  const resolve = (address: string): string | undefined => {
+    const byIdentity = idByIdentity.get(address);
+    if (byIdentity !== undefined) return byIdentity ?? undefined;
+    if (parseAddress(address).scheme !== scheme) return undefined;
+    return [undefined, ...authorities]
+      .map(authority => parseAddress(address, { authority }).body)
+      .find(body => nodeMap.has(body) || withheldIds.has(body));
+  };
+
+  const needsResolving = ({ to }: { to: string }): boolean =>
+    !nodeMap.has(to) && (isAddress(to) || URN_RE.test(to) || idByIdentity.has(to));
+
+  for (const node of nodes) {
+    if (!node.connections.some(needsResolving)) continue;
+    node.connections = node.connections.map(conn => {
+      if (!needsResolving(conn)) return conn;
+      const id = withheldIds.has(conn.to) ? undefined : resolve(conn.to);
+      if (id !== undefined && nodeMap.has(id)) return { ...conn, to: id };
+      if (!EXTERNAL_SCHEME_RE.test(conn.to)) {
+        console.warn(`[kbexplorer] "${node.id}" links to "${conn.to}", which is not in the graph. Skipping the edge.`);
+      }
+      return conn;
+    });
+  }
 }
 
 /** Build edges from node connections + parent/child links. */

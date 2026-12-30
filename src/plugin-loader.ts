@@ -36,6 +36,7 @@ import {
   checkProviderCompatibility,
 } from '@anokye-labs/kbexplorer-core'
 import { resolveImportBaseUrl } from './plugin-import-base'
+import { renderSafeMarkdown } from './safe-markdown'
 import { WikipediaProvider } from './providers/wikipedia-provider'
 import { OrgChartProvider } from './providers/orgchart-provider'
 
@@ -77,6 +78,15 @@ function classifySpecifier(specifier: string): SpecifierKind {
 }
 
 /**
+ * Views show `content`, which is HTML. Render it for a node that only brings its
+ * Markdown, so providers don't each need a (safe) Markdown renderer.
+ */
+function withRenderedContent(node: KBNode): KBNode {
+  if (node.content || !node.rawContent) return node
+  return { ...node, content: renderSafeMarkdown(node.rawContent) }
+}
+
+/**
  * Adapt a core-contract provider (`resolve(context)`) to the template engine's
  * runtime provider (`resolve(config, existingNodes)`). The graph types are the
  * same (template re-exports them from core), so only the call shape differs.
@@ -88,7 +98,7 @@ function adaptCoreProvider(provider: CoreGraphProvider): GraphProvider {
     dependencies: provider.dependencies ?? [],
     async resolve(config: KBConfig, existingNodes: KBNode[]): Promise<ProviderResult> {
       const { nodes, edges } = await provider.resolve({ config, existingNodes })
-      return { nodes, edges }
+      return { nodes: nodes.map(withRenderedContent), edges }
     },
   }
 }
