@@ -79,13 +79,14 @@ describe('GitHubApiSource — Git ≠ GitHub families', () => {
     expect(byKind('pull-request').some(r => hasAffordance(r, 'merge'))).toBe(true);
   });
 
-  it('fetches structural files exposed by a physical-to-logical mapping', async () => {
+  it('fetches mapped content and structural files while keeping origin keys physical', async () => {
     const physical = 'packages/app/.github/workflows/ci.yml';
+    const guide = 'packages/app/docs/guide.md';
     const src = new GitHubApiSource(DEFAULT_CONFIG.source, 'standard');
     (src as unknown as { fetchPromise: Promise<unknown> }).fetchPromise = Promise.resolve({
       issues: [],
       pullRequests: [],
-      tree: [{ path: physical, type: 'blob', size: 12 }],
+      tree: [{ path: physical, type: 'blob', size: 12 }, { path: guide, type: 'blob' }],
       readme: null,
       commits: [],
       releases: [],
@@ -109,9 +110,14 @@ describe('GitHubApiSource — Git ≠ GitHub families', () => {
 
     try {
       const data = await src.getRepoData({
-        pathMappings: [{ from: 'packages/app/.github', to: '.github' }],
+        pathMappings: [
+          { from: 'packages/app/.github', to: '.github' },
+          { from: 'packages/app/docs', to: 'content' },
+        ],
       });
       expect(data.structuralFiles[physical]).toBe('name: CI');
+      expect(data.authoredContent[guide]).toBe('name: CI');
+      expect(data.contentOrigins).toEqual({ [guide]: 'snapshot' });
     } finally {
       vi.unstubAllGlobals();
     }

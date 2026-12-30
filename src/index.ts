@@ -203,7 +203,7 @@ export type { LoadKnowledgeBaseOptions } from './loader';
 // -- path-mapping.ts -------------------------------------------------------------------------
 export { toLogicalPath } from './path-mapping';
 export type { PathMapping } from './path-mapping';
-export type { RepoSourceOptions } from './sources/repo-data';
+export type { RepoSourceOptions, ContentOrigin } from './sources/repo-data';
 
 // -- validate-graph.ts (anokye-labs/kbexplorer-engine#18) --------------------------------------
 export { validateGraph } from './validate-graph';
