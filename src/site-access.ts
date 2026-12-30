@@ -202,7 +202,7 @@ function hasMalformedField(access: unknown): boolean {
 export function readAccessLabelState(path: string, raw: string): 'none' | 'public' | 'labeled' | 'unreadable' {
   const text = `${raw.replace(/^\uFEFF/, '')}\n`;
   if (!/^---[ \t]*\r?\n/.test(text)) return 'none';
-  const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)?.[1];
+  const frontmatter = text.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n/)?.[1];
   if (frontmatter === undefined) {
     return !/\.ya?ml$/i.test(path) && ACCESS_KEY.test(text) ? 'unreadable' : 'none';
   }
@@ -315,6 +315,7 @@ export function applySiteAccess<T extends Snapshot>(
   const modelPrefix = data.contentModel ? `${data.contentModel.root}/` : '';
   const modelFiles = data.contentModel?.files ?? {};
   const texts: Record<string, string> = {
+    ...(options.themeFile && data.themeFileRaw ? { [options.themeFile]: data.themeFileRaw } : {}),
     ...data.structuralFiles,
     ...Object.fromEntries(Object.entries(modelFiles).map(([path, raw]) => [modelPrefix + path, raw])),
     ...data.nodemapFiles,

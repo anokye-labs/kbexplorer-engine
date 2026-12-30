@@ -315,6 +315,19 @@ describe('manifest', () => {
     expect(JSON.stringify((await loadKnowledgeBase(source, config)).graph)).not.toContain(SECRET);
   });
 
+  it.each([['--- ', '---'], ['---', '---\t']])('reads a label between %j and %j', async (open, close) => {
+    const text = (label: string) => `${open}\naccess: ${label}\n${close}\n${SECRET}`;
+    const nodemapFiles = { 'docs/a.txt': text('private'), 'docs/b.yml': text('private'), 'docs/c.md': text('public') };
+    expect(Object.keys((await build(repoData(false, { nodemapFiles }))).nodemapFiles!)).toEqual(['docs/c.md']);
+  });
+
+  it('reads a label in the theme file', async () => {
+    const data = repoData(false, { themeFileRaw: `---\naccess: private\n---\n${SECRET}`, tree: [blob('content/themes.yaml')] });
+    const manifest = await build(data, { configRaw: `${EXAMPLE}theme: { themesFile: content/themes.yaml }\n` });
+    expect(manifest.themeFileRaw).toBeUndefined();
+    expect(manifest.tree).toEqual([]);
+  });
+
   it('reads a label in frontmatter that is a list', async () => {
     const authoredContent = { 'content/a.md': `---\n- access: restricted\n---\n${SECRET}` };
     expect((await build(repoData(false, { authoredContent }))).authoredContent).toEqual({});
