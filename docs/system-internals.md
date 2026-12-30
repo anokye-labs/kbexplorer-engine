@@ -171,8 +171,46 @@ precedes this filtering in the loader. Documents labeled confidential,
 restricted, unknown or private are withheld; custom classifications are shown.
 [`buildManifest`](../src/sources/build-manifest.ts)
 applies the same rule and leaves withheld documents out of the manifest, unless
-`includeWithheld` is set. This visibility filter is not a substitute for access
-control at the source, storage or application boundary.
+`includeWithheld` is set.
+
+A site can also set access rules in `config.yaml`
+([`site-access.ts`](../src/site-access.ts)):
+
+```yaml
+access:
+  default: github
+  rules:
+    - what: [docs, releases]
+      who: everyone
+    - what: [issues, pull-requests, commits, branches]
+      who: collaborators
+    - path: content/internal/**
+      who: collaborators
+```
+
+The last matching rule wins. `who` is `everyone`, `github` (whoever can open the
+repository on GitHub, the default), `collaborators` or `nobody`. `what` takes
+`docs` (authored content, the README and Markdown in the nodemap), `files`
+(everything else in the tree, including `.github` and the content model),
+`issues`, `pull-requests`, `commits`, `branches`, `releases` and `repository`.
+A `path` rule without `what` covers docs and files. It can use `*`, `**` and `?`;
+`**/` stands for any number of complete folders.
+
+| Path | Reader it prepares for |
+| --- | --- |
+| `buildManifest` | Anyone. `github` content is kept only when the repository is known to be public, from its metadata or `repositoryIsPublic`. |
+| `loadKnowledgeBase` | Whoever fetched the data. Set `readerIsCollaborator` to include collaborator content. |
+
+Both drop the text, tree entries, folder listings and nodemap entries of hidden
+files. `nodemap.yaml`, `structured-node-map.yaml` and the theme file count as
+files too, so a rule can hide them. The rest of `config.yaml` always ships,
+because the site needs it. The manifest also drops the `access` section itself. A rule that can't be
+read throws. With rules in force, a document whose own `access` label is
+anything but public, or can't be read, even in broken frontmatter, is left out of the manifest and named in
+the output. A site with neither `default` nor `rules` is built as before.
+
+These visibility filters are not a substitute for access control at the source,
+storage or application boundary: GitHub still shows what it shows.
 
 The [node-type registry](../src/node-types/registry.ts) stores type metadata
 including layer, cluster and viewer key. Layer resolution prefers registered
