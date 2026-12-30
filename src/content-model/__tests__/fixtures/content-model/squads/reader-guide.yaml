@@ -1,12 +1,12 @@
 "@type": squad
-id: game-assist
-name: Game Assist
-mission: Help players succeed in-game
+id: reader-guide
+name: Reader Guide
+mission: Help readers find their way
 dri: aokonkwo
 members:
   - ada
   - ben
-workstream: personalization-discovery
+workstream: content-discovery
 legacyOwner: bcarter
 knowledgeAreas:
   - ML

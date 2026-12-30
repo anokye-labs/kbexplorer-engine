@@ -1,16 +1,16 @@
 {
   "@context": {
-    "@base": "kg://xbox.com/",
-    "org": "kg://xbox.com/orgs/",
-    "person": "kg://xbox.com/people/",
-    "squad": "kg://xbox.com/squads/",
-    "workstream": "kg://xbox.com/workstreams/",
-    "mission": "kg://xbox.com/missions/",
-    "priority": "kg://xbox.com/priorities/",
-    "cycle": "kg://xbox.com/cycles/",
-    "team": "kg://xbox.com/teams/",
-    "system-of-record": "kg://xbox.com/systems-of-record/",
-    "service": "kg://xbox.com/services/",
-    "decision": "kg://xbox.com/decisions/"
+    "@base": "kg://anokye-labs/",
+    "org": "kg://anokye-labs/orgs/",
+    "person": "kg://anokye-labs/people/",
+    "squad": "kg://anokye-labs/squads/",
+    "workstream": "kg://anokye-labs/workstreams/",
+    "mission": "kg://anokye-labs/missions/",
+    "priority": "kg://anokye-labs/priorities/",
+    "cycle": "kg://anokye-labs/cycles/",
+    "team": "kg://anokye-labs/teams/",
+    "system-of-record": "kg://anokye-labs/systems-of-record/",
+    "service": "kg://anokye-labs/services/",
+    "decision": "kg://anokye-labs/decisions/"
   }
 }

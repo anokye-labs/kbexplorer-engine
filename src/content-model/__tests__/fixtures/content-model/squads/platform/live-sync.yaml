@@ -1,0 +1,10 @@
+"@type": squad
+id: live-sync
+name: Live Sync
+mission: Keep content fresh as sources change
+dri: bcarter
+members:
+  - ben
+workstream: content-discovery
+knowledgeAreas:
+  - networking

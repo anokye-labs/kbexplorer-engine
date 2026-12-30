@@ -22,14 +22,14 @@ import type { ContentModelSource } from '../types';
 
 // ── URN constants ──────────────────────────────────────────────────────────────
 
-const SERVICE  = 'kg://xbox.com/services/kb-explorer-web';
-const DECISION = 'kg://xbox.com/decisions/adr-001';
-const TEAM     = 'kg://xbox.com/teams/personalization/graph-platform';
-const SOR      = 'kg://xbox.com/systems-of-record/gh-issues';
-const ADA      = 'kg://xbox.com/people/ada';
-const BEN      = 'kg://xbox.com/people/ben';
-const WS       = 'kg://xbox.com/workstreams/personalization/personalization-discovery';
-const MISSION  = 'kg://xbox.com/missions/personalization/q1-uplift';
+const SERVICE  = 'kg://anokye-labs/services/kb-explorer-web';
+const DECISION = 'kg://anokye-labs/decisions/adr-001';
+const TEAM     = 'kg://anokye-labs/teams/product/graph-platform';
+const SOR      = 'kg://anokye-labs/systems-of-record/gh-issues';
+const ADA      = 'kg://anokye-labs/people/ada';
+const BEN      = 'kg://anokye-labs/people/ben';
+const WS       = 'kg://anokye-labs/workstreams/product/content-discovery';
+const MISSION  = 'kg://anokye-labs/missions/product/q1-uplift';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -64,7 +64,7 @@ const DECISION_YAML = [
   '  - ada',
   '  - ben',
   'affects-workstreams:',
-  '  - personalization-discovery',
+  '  - content-discovery',
   'affects-missions:',
   '  - q1-uplift',
 ].join('\n');
@@ -102,7 +102,7 @@ describe('service kind (#275)', () => {
   });
 
   it('is authority-scoped (no org segment in the URN)', () => {
-    expect(SERVICE).not.toContain('/personalization/');
+    expect(SERVICE).not.toContain('/product/');
   });
 
   it('gets the durable lifecycle band', () => {
@@ -189,11 +189,11 @@ describe('decision — literal `affects` field is not wired (#275)', () => {
         'id: literal-affects',
         'name: Literal Affects ADR',
         'affects:',
-        '  - personalization-discovery',
+        '  - content-discovery',
       ].join('\n'),
     });
     const g = buildContentModel(src);
-    const urn = 'kg://xbox.com/decisions/literal-affects';
+    const urn = 'kg://anokye-labs/decisions/literal-affects';
     expect(g.nodes.some(n => n.id === lid(urn))).toBe(true);
     expect(g.edges.some(e => e.from === lid(urn) && e.relation === 'affects')).toBe(false);
   });

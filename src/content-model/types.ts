@@ -29,7 +29,7 @@ export interface OrgDef {
 
 /** `teamops.yaml` — maps identity to an authority + a default (home) org. */
 export interface TeamOps {
-  /** Authority host, e.g. `xbox.com` — the URN authority segment. */
+  /** Authority host, e.g. `anokye-labs` — the URN authority segment. */
   authority: string;
   /** Default/home org id; entities of org-scoped kinds default to it when flat. */
   defaultOrg: string;
@@ -126,7 +126,7 @@ export interface Lifecycle {
 export interface JsonLdContext {
   /** The `@base` keyword, when present. */
   base?: string | undefined;
-  /** prefix → URN base (full, e.g. `kg://xbox.com/squads/`). */
+  /** prefix → URN base (full, e.g. `kg://anokye-labs/squads/`). */
   prefixes: Record<string, string>;
 }
 

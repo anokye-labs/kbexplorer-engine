@@ -21,20 +21,20 @@ describe('schema reader (T2.1 / #160)', () => {
   });
 
   it('parses teamops identity (authority + default org)', () => {
-    expect(schema.teamops.authority).toBe('xbox.com');
-    expect(schema.teamops.defaultOrg).toBe('personalization');
-    expect(schema.teamops.orgs.map(o => o.id)).toContain('xcloud');
+    expect(schema.teamops.authority).toBe('anokye-labs');
+    expect(schema.teamops.defaultOrg).toBe('product');
+    expect(schema.teamops.orgs.map(o => o.id)).toContain('platform');
   });
 
   it('reads URN bases from context.jsonld (none hardcoded)', () => {
-    expect(schema.context.prefixes.squad).toBe('kg://xbox.com/squads/');
-    expect(schema.context.prefixes.person).toBe('kg://xbox.com/people/');
-    expect(schema.context.base).toBe('kg://xbox.com/');
+    expect(schema.context.prefixes.squad).toBe('kg://anokye-labs/squads/');
+    expect(schema.context.prefixes.person).toBe('kg://anokye-labs/people/');
+    expect(schema.context.base).toBe('kg://anokye-labs/');
   });
 
-  it('resolves squad:game-assist → kg://xbox.com/squads/personalization/game-assist', () => {
-    expect(resolveCurie(schema, 'squad:game-assist')).toBe(
-      'kg://xbox.com/squads/personalization/game-assist',
+  it('resolves squad:reader-guide → kg://anokye-labs/squads/product/reader-guide', () => {
+    expect(resolveCurie(schema, 'squad:reader-guide')).toBe(
+      'kg://anokye-labs/squads/product/reader-guide',
     );
   });
 
@@ -42,19 +42,19 @@ describe('schema reader (T2.1 / #160)', () => {
     expect(isOrgScoped(schema, 'squad')).toBe(true);
     expect(isOrgScoped(schema, 'person')).toBe(false);
     // org-scoped → carries the org segment (explicit non-default org)
-    expect(buildUrn(schema, 'squad', 'streaming', 'xcloud')).toBe(
-      'kg://xbox.com/squads/xcloud/streaming',
+    expect(buildUrn(schema, 'squad', 'live-sync', 'platform')).toBe(
+      'kg://anokye-labs/squads/platform/live-sync',
     );
     // org-scoped → default org when none supplied
-    expect(buildUrn(schema, 'squad', 'game-assist')).toBe(
-      'kg://xbox.com/squads/personalization/game-assist',
+    expect(buildUrn(schema, 'squad', 'reader-guide')).toBe(
+      'kg://anokye-labs/squads/product/reader-guide',
     );
     // authority-scoped → no org segment
-    expect(buildUrn(schema, 'person', 'ada')).toBe('kg://xbox.com/people/ada');
+    expect(buildUrn(schema, 'person', 'ada')).toBe('kg://anokye-labs/people/ada');
   });
 
   it('returns already-expanded URNs unchanged', () => {
-    expect(resolveCurie(schema, 'kg://xbox.com/people/ada')).toBe('kg://xbox.com/people/ada');
+    expect(resolveCurie(schema, 'kg://anokye-labs/people/ada')).toBe('kg://anokye-labs/people/ada');
   });
 
   it('diagnoses an unknown CURIE prefix', () => {

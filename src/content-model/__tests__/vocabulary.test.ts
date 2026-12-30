@@ -15,27 +15,27 @@ import type { ContentModelSource, Vocabulary } from '../types';
 import { loadFixtureSource } from './fixtures';
 import type { KBNode } from '@anokye-labs/kbexplorer-core';
 
-const CELL = 'kg://xbox.com/squads/personalization/night-owls';
-const CREW = 'kg://xbox.com/squads/xcloud/dawn-crew';
-const GAME = 'kg://xbox.com/squads/personalization/game-assist';
+const CELL = 'kg://anokye-labs/squads/product/night-owls';
+const CREW = 'kg://anokye-labs/squads/platform/dawn-crew';
+const GUIDE = 'kg://anokye-labs/squads/product/reader-guide';
 
 // A repo that calls a squad a "cell" (flat file → default org).
 const CELL_YAML = [
   '"@type": cell',
   'id: night-owls',
   'name: Night Owls',
-  'workstream: personalization-discovery',
+  'workstream: content-discovery',
   'members:',
   '  - ada',
   '',
 ].join('\n');
 
-// A different repo (xcloud org) that calls the same concept a "crew".
+// A different repo (platform org) that calls the same concept a "crew".
 const CREW_YAML = [
   '"@type": crew',
   'id: dawn-crew',
   'name: Dawn Crew',
-  'workstream: personalization-discovery',
+  'workstream: content-discovery',
   'members:',
   '  - ben',
   '',
@@ -91,8 +91,8 @@ describe('cross-repo vocabulary — alias canonicalization (#153)', () => {
 
   it('ties the aliased node into the canonical graph (shares workstream, staffs members)', () => {
     const cell = nodeOf(graph, CELL);
-    // shares `personalization-discovery` with game-assist → derived co-alignment
-    expect(hasDerivedBetween(graph, CELL, GAME)).toBe(true);
+    // shares `content-discovery` with reader-guide → derived co-alignment
+    expect(hasDerivedBetween(graph, CELL, GUIDE)).toBe(true);
     expect(cell.connections.some(c => c.relation === 'staffs')).toBe(true);
   });
 });
@@ -118,7 +118,7 @@ describe('cross-repo vocabulary — unifying two differing vocabularies (#153)',
       withFiles({
         'index/vocabulary.jsonld': VOCAB_FILE,
         'squads/night-owls.yaml': CELL_YAML,
-        'squads/xcloud/dawn-crew.yaml': CREW_YAML,
+        'squads/platform/dawn-crew.yaml': CREW_YAML,
       }),
     );
     expectUnified(graph);
@@ -127,7 +127,7 @@ describe('cross-repo vocabulary — unifying two differing vocabularies (#153)',
   it('unifies via a shared overlay supplied independently of any repo file (parsed Vocabulary)', () => {
     const overlay: Vocabulary = { aliases: { cell: 'squad', crew: 'squad' } };
     const graph = buildContentModel(
-      withFiles({ 'squads/night-owls.yaml': CELL_YAML, 'squads/xcloud/dawn-crew.yaml': CREW_YAML }),
+      withFiles({ 'squads/night-owls.yaml': CELL_YAML, 'squads/platform/dawn-crew.yaml': CREW_YAML }),
       overlay,
     );
     expectUnified(graph);
@@ -135,7 +135,7 @@ describe('cross-repo vocabulary — unifying two differing vocabularies (#153)',
 
   it('unifies via a shared overlay supplied as raw vocabulary.jsonld text', () => {
     const graph = buildContentModel(
-      withFiles({ 'squads/night-owls.yaml': CELL_YAML, 'squads/xcloud/dawn-crew.yaml': CREW_YAML }),
+      withFiles({ 'squads/night-owls.yaml': CELL_YAML, 'squads/platform/dawn-crew.yaml': CREW_YAML }),
       VOCAB_FILE,
     );
     expectUnified(graph);
@@ -161,7 +161,7 @@ describe('cross-repo vocabulary — safe no-op when absent (#153)', () => {
   it('never stamps `jsonld.nativeType` on a node whose @type was already canonical', () => {
     const graph = buildContentModel(loadFixtureSource());
     expect(graph.nodes.every(n => n.jsonld?.nativeType === undefined)).toBe(true);
-    expect(nodeOf(graph, GAME).jsonld?.nativeType).toBeUndefined();
+    expect(nodeOf(graph, GUIDE).jsonld?.nativeType).toBeUndefined();
   });
 
   it('produces byte-identical output to a plain build when synonyms are declared but unused', () => {

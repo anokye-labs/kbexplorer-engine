@@ -4,7 +4,7 @@ name: Q1 Latency Uplift
 status: on-track
 rag: green
 dri: aokonkwo
-assignment: cycle-2:game-assist
+assignment: cycle-2:reader-guide
 metrics:
   - name: p99 latency
     target: 200ms

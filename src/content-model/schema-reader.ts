@@ -279,9 +279,9 @@ export function isOrgScoped(schema: ContentModelSchema, kind: string): boolean {
  *
  * Content-model nodes carry TWO distinct identifiers (#445 / AF-003):
  *  - `identity` — the canonical URN minted by {@link buildUrn} from the JSON-LD
- *    context (e.g. `kg://xbox.com/people/ada`), the cross-provider merge key;
+ *    context (e.g. `kg://anokye-labs/people/ada`), the cross-provider merge key;
  *  - `id` — this provider-local display key, derived deterministically from the
- *    URN by stripping its `<scheme>://` prefix (e.g. `xbox.com/people/ada`).
+ *    URN by stripping its `<scheme>://` prefix (e.g. `anokye-labs/people/ada`).
  *
  * The mapping is a pure 1:1 function of the URN, so any consumer (viewers,
  * link resolution) can recover a node's graph id from a resolved URN without
@@ -299,8 +299,8 @@ export function urnLocalId(urn: string): string {
  * org-scoped kinds the org segment is spliced in after the base, defaulting to
  * the home org from `teamops.yaml`:
  *
- *   org-scoped:        `{base}{org}/{id}`   → `kg://xbox.com/squads/personalization/game-assist`
- *   authority-scoped:  `{base}{id}`         → `kg://xbox.com/people/ada`
+ *   org-scoped:        `{base}{org}/{id}`   → `kg://anokye-labs/squads/product/reader-guide`
+ *   authority-scoped:  `{base}{id}`         → `kg://anokye-labs/people/ada`
  *
  * Returns `null` (and pushes a diagnostic) when the kind has no context prefix.
  */
@@ -328,7 +328,7 @@ export function buildUrn(
  * `://`) are returned unchanged. Org-scoped prefixes use the optional `org`
  * (defaulting to the home org).
  *
- * @example resolveCurie(schema, 'squad:game-assist') // kg://xbox.com/squads/personalization/game-assist
+ * @example resolveCurie(schema, 'squad:reader-guide') // kg://anokye-labs/squads/product/reader-guide
  */
 export function resolveCurie(
   schema: ContentModelSchema,
