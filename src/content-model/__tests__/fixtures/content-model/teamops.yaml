@@ -1,11 +1,11 @@
 # teamops.yaml — identity → authority + default (home) org.
 # Fixture mirrors the shape the real (sunset) content-model repo will land.
 identity:
-  authority: xbox.com
-  defaultOrg: personalization
+  authority: anokye-labs
+  defaultOrg: product
 orgs:
-  - id: personalization
-    name: Personalization
+  - id: product
+    name: Product
     default: true
-  - id: xcloud
-    name: xCloud
+  - id: platform
+    name: Platform

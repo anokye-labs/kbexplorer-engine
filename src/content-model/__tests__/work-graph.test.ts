@@ -21,12 +21,12 @@ import type { ContentModelSource } from '../types';
 // Canonical identity URNs (node.identity). Since #445 / AF-003 the node `id` is
 // the DISTINCT local key `urnLocalId(urn)`; helpers below convert.
 
-const TEAM = 'kg://xbox.com/teams/personalization/graph-platform';
-const WS   = 'kg://xbox.com/workstreams/personalization/personalization-discovery';
-const PRIO = 'kg://xbox.com/priorities/p0-latency';
-const ADA  = 'kg://xbox.com/people/ada';
-const BEN  = 'kg://xbox.com/people/ben';
-const SOR  = 'kg://xbox.com/systems-of-record/gh-issues';
+const TEAM = 'kg://anokye-labs/teams/product/graph-platform';
+const WS   = 'kg://anokye-labs/workstreams/product/content-discovery';
+const PRIO = 'kg://anokye-labs/priorities/p0-latency';
+const ADA  = 'kg://anokye-labs/people/ada';
+const BEN  = 'kg://anokye-labs/people/ben';
+const SOR  = 'kg://anokye-labs/systems-of-record/gh-issues';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -184,7 +184,7 @@ describe('work-graph vocabulary — dangling reference validation (#233)', () =>
       ].join('\n'),
     });
     const g = buildContentModel(src);
-    const teamUrn = 'kg://xbox.com/teams/personalization/nonexistent-team';
+    const teamUrn = 'kg://anokye-labs/teams/product/nonexistent-team';
     const stub = g.nodes.find(n => n.id === lid(teamUrn));
     expect(stub?.data?.unresolved).toBe(true);
     expect(g.diagnostics.some(d => d.code === 'unresolved-ref' && d.ref === teamUrn)).toBe(true);
@@ -202,7 +202,7 @@ describe('work-graph vocabulary — dangling reference validation (#233)', () =>
       ].join('\n'),
     });
     const g = buildContentModel(src);
-    const sorUrn = 'kg://xbox.com/systems-of-record/nonexistent-sor';
+    const sorUrn = 'kg://anokye-labs/systems-of-record/nonexistent-sor';
     const stub = g.nodes.find(n => n.id === lid(sorUrn));
     expect(stub?.data?.unresolved).toBe(true);
     expect(g.diagnostics.some(d => d.code === 'unresolved-ref' && d.ref === sorUrn)).toBe(true);
@@ -218,7 +218,7 @@ describe('work-graph vocabulary — dangling reference validation (#233)', () =>
       ].join('\n'),
     });
     const g = buildContentModel(src);
-    const ghostTeamUrn = 'kg://xbox.com/teams/personalization/ghost-team';
+    const ghostTeamUrn = 'kg://anokye-labs/teams/product/ghost-team';
     const gt = g.nodes.find(n => n.id === lid(ghostTeamUrn));
     expect(gt).toBeDefined();
     expect(g.diagnostics.some(d => d.code === 'unresolved-ref')).toBe(true);
@@ -242,25 +242,25 @@ describe('work-graph vocabulary — unknown kind validation (#233)', () => {
 describe('work-graph vocabulary — org-scoping (#233)', () => {
   it('places default-org team flat (still carries org in URN)', () => {
     expect(nodeMap.has(lid(TEAM))).toBe(true);
-    expect(TEAM).toContain('/personalization/');
+    expect(TEAM).toContain('/product/');
   });
 
   it('places non-default-org team in nested subdir reflected in URN', () => {
     const src = withFiles({
-      'teams/xcloud/cloud-ops.yaml': [
+      'teams/platform/cloud-ops.yaml': [
         '"@type": team',
         'id: cloud-ops',
         'name: Cloud Ops',
       ].join('\n'),
     });
     const g = buildContentModel(src);
-    const xTeam = 'kg://xbox.com/teams/xcloud/cloud-ops';
-    expect(g.nodes.some(n => n.id === lid(xTeam))).toBe(true);
+    const platformTeam = 'kg://anokye-labs/teams/platform/cloud-ops';
+    expect(g.nodes.some(n => n.id === lid(platformTeam))).toBe(true);
   });
 
   it('system-of-record is authority-scoped (no org in URN)', () => {
-    expect(SOR).toBe('kg://xbox.com/systems-of-record/gh-issues');
-    expect(SOR).not.toContain('/personalization/');
+    expect(SOR).toBe('kg://anokye-labs/systems-of-record/gh-issues');
+    expect(SOR).not.toContain('/product/');
   });
 });
 
@@ -278,7 +278,7 @@ describe('work-graph vocabulary — inline object FK entries (#233 review)', () 
       ].join('\n'),
     });
     const g = buildContentModel(src);
-    const ws = 'kg://xbox.com/workstreams/personalization/obj-sor';
+    const ws = 'kg://anokye-labs/workstreams/product/obj-sor';
     expect(g.edges.some(e => e.from === lid(ws) && e.to === lid(SOR) && e.relation === 'tracked-in')).toBe(true);
     expect(g.nodes.some(n => n.id.includes('[object Object]'))).toBe(false);
   });
@@ -319,8 +319,8 @@ describe('work-graph vocabulary — team alias identity (#233 review)', () => {
       ].join('\n'),
     });
     const g = buildContentModel(src);
-    const byLeadWs = 'kg://xbox.com/workstreams/personalization/by-lead';
-    const aliasTarget = 'kg://xbox.com/teams/personalization/aokonkwo';
+    const byLeadWs = 'kg://anokye-labs/workstreams/product/by-lead';
+    const aliasTarget = 'kg://anokye-labs/teams/product/aokonkwo';
     // "aokonkwo" is not a team id → stub + unresolved-ref, NOT a silent hit on a team-by-lead alias
     expect(g.nodes.find(n => n.id === lid(aliasTarget))?.data?.unresolved).toBe(true);
     expect(g.edges.some(e => e.from === lid(byLeadWs) && e.to === lid(aliasTarget))).toBe(true);

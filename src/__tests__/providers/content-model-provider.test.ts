@@ -20,8 +20,8 @@ describe('ContentModelProvider (T2.4 / #163)', () => {
     expect(edges).toEqual([]);
     // Node ids are the LOCAL keys since #445 / AF-003; the canonical URN is
     // carried as `identity`.
-    const squad = nodes.find(n => n.id === 'xbox.com/squads/personalization/game-assist');
-    expect(squad?.identity).toBe('kg://xbox.com/squads/personalization/game-assist');
+    const squad = nodes.find(n => n.id === 'anokye-labs/squads/product/reader-guide');
+    expect(squad?.identity).toBe('kg://anokye-labs/squads/product/reader-guide');
     expect(squad?.connections.some(c => c.relation === 'staffs')).toBe(true);
     expect(squad?.entityType).toBe('squad');
     expect(squad?.display).toBe('entity');

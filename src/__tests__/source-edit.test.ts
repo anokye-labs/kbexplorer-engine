@@ -121,7 +121,7 @@ describe('source-edit — GitHub deep-link construction (F5 / #152)', () => {
   });
 
   it('patchFilename uses the file basename', () => {
-    expect(patchFilename('content-model/squads/xcloud/streaming.yaml')).toBe('streaming.yaml.patch');
+    expect(patchFilename('content-model/squads/platform/live-sync.yaml')).toBe('live-sync.yaml.patch');
   });
 });
 

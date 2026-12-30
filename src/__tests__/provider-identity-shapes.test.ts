@@ -174,10 +174,10 @@ const CASES: ShapeCase[] = [
     name: 'ContentModelProvider — schema-minted kg:// URN with DISTINCT local id',
     make: () => new ContentModelProvider(loadFixtureSource()),
     expected: [
-      { id: 'xbox.com/people/ada', identity: 'kg://xbox.com/people/ada' },
+      { id: 'anokye-labs/people/ada', identity: 'kg://anokye-labs/people/ada' },
       {
-        id: 'xbox.com/squads/personalization/game-assist',
-        identity: 'kg://xbox.com/squads/personalization/game-assist',
+        id: 'anokye-labs/squads/product/reader-guide',
+        identity: 'kg://anokye-labs/squads/product/reader-guide',
       },
     ],
   },

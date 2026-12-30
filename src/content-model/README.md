@@ -32,7 +32,7 @@ content-model/
 ### Identity / URN rules
 
 - URN **bases** come from the JSON-LD `@context` only (e.g. `squad` →
-  `kg://xbox.com/squads/`); they are never hardcoded.
+  `kg://anokye-labs/squads/`); they are never hardcoded.
 - A node's **kind** is its `@type`, never derived from the file path.
 - Org-scoped kinds resolve to `{base}{org}/{id}`; authority-scoped kinds to
   `{base}{id}`. Org is detected from the file's location (flat file → default org;
@@ -42,7 +42,7 @@ content-model/
   - `node.identity === <URN>` — the canonical, schema-minted address (also the
     JSON-LD `@id`), the cross-provider merge key;
   - `node.id === urnLocalId(<URN>)` — the provider-local graph/display key (the
-    URN with its `<scheme>://` prefix stripped, e.g. `xbox.com/people/ada`).
+    URN with its `<scheme>://` prefix stripped, e.g. `anokye-labs/people/ada`).
 - `buildJsonLd()` writes the reserved keys (`@context`/`@id`/`@type`) last so
   entity `data` can never override them.
 
