@@ -21,6 +21,11 @@ describe('buildManifest augmentFrom', () => {
       'content/local.md': '# Local content\n',
       'notes/guide.md': 'Local guide\n',
     },
+    contentOrigins: {
+      'content/local.md': 'local',
+      'notes/guide.md': 'snapshot',
+      'README.md': 'local',
+    },
     nodemapRaw: 'local nodemap',
     nodemapFiles: {
       'content/local.md': 'local nodemap file\n',
@@ -52,6 +57,11 @@ describe('buildManifest augmentFrom', () => {
     tree: [{ path: 'content/live.md', type: 'blob' as const, size: 11 }],
     authoredContent: {
       'content/live.md': '# Live content\n',
+    },
+    contentOrigins: {
+      'content/live.md': 'snapshot',
+      'content/local.md': 'snapshot',
+      'README.md': 'snapshot',
     },
     nodemapRaw: 'live nodemap',
     nodemapFiles: {
@@ -113,6 +123,7 @@ describe('buildManifest augmentFrom', () => {
 
     expect(augmented.configRaw).toBe(baseline.configRaw);
     expect(augmented.authoredContent).toEqual(baseline.authoredContent);
+    expect(augmented.contentOrigins).toEqual(primaryData.contentOrigins);
     expect(augmented.tree).toEqual(baseline.tree);
     expect(augmented.readme).toBe(baseline.readme);
     expect(augmented.structuralFiles).toEqual(baseline.structuralFiles);
@@ -162,5 +173,11 @@ describe('buildManifest augmentFrom', () => {
     expect(manifest.branches).toBeUndefined();
     expect(manifest.releases).toBeUndefined();
     expect(manifest.repoMetadata).toBeUndefined();
+  });
+
+  it('does not adopt augmentation origins when the primary origins are unknown', async () => {
+    const { contentOrigins: _origins, ...unknownPrimary } = primaryData;
+    const manifest = await buildManifest(makeSource(unknownPrimary), { augmentFrom: augment });
+    expect(Object.hasOwn(manifest, 'contentOrigins')).toBe(false);
   });
 });
