@@ -106,6 +106,6 @@ jobs:
       # yet); an unresolved placeholder would be sent as a literal invalid
       # token instead, which registries reject with a more confusing error.
       # `prepare` builds dist/ automatically before publish.
-      - run: npm stage publish --access public
+      - run: npm stage publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ''
