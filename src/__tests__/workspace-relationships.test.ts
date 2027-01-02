@@ -239,6 +239,96 @@ describe('workspace-nested graph relationships', () => {
       .toThrow('maxDirectoryDepth must be a positive safe integer');
   });
 
+  it('groups a relocated project as it grouped at the repository root', async () => {
+    const root = 'packages/template-atlas';
+    const original = [...paths, 'src/deep/er/File.ts', 'README.md'];
+    const moved = original.map(path => (path === 'README.md' ? path : `${root}/${path}`));
+    const unrelated = ['tools/a/b/c.ts', 'packages/other/src/index.ts'];
+    const toTree = (list: string[]): GHTreeItem[] =>
+      list.map(path => ({ path, type: 'blob', mode: '', sha: '', url: '' }));
+    const unmap = (value: string) => value.replace(`${root}/`, '');
+    const shape = (list: ReturnType<typeof treeToNodes>) =>
+      list.map(n => [unmap(n.id), n.parent ? unmap(n.parent) : undefined, n.nodeType]);
+
+    const before = treeToNodes(toTree([...original, ...unrelated]), 'template');
+    const after = treeToNodes(toTree([...moved, ...unrelated]), 'template', undefined, { groupingRoots: [root] });
+    const data = { ...fixture(''), tree: toTree([...moved, ...unrelated]) };
+    const { graph } = await loadKnowledgeBase(
+      { getRepoData: async () => data } as RepoSource, DEFAULT_CONFIG, undefined,
+      { fileTree: { groupingRoots: [root] } },
+    );
+
+    for (const node of before.filter(n => /^(dir|file)-(src|public)/.test(n.id))) {
+      const relocated = shape(after).find(([id]) => id === node.id);
+      expect(relocated).toEqual([
+        node.id, node.parent === 'repo-root' ? `dir-${root}` : node.parent, node.nodeType,
+      ]);
+      expect(graph.nodes.some(n => unmap(n.id) === node.id)).toBe(true);
+    }
+    // Ancestors of the root are real nodes, so the relocated subtree stays connected.
+    expect(after.find(n => n.id === `dir-${root}`)?.parent).toBe('dir-packages');
+    expect(after.find(n => n.id === 'dir-packages')?.parent).toBe('repo-root');
+    // Paths outside the root keep their default grouping.
+    for (const node of before.filter(n => /^(dir|file)-(tools|packages\/other)/.test(n.id))) {
+      expect(after.find(n => n.id === node.id)?.parent).toBe(node.parent);
+    }
+    expect(after.some(n => n.id === 'dir-tools/a/b')).toBe(false);
+    expect(after.some(n => n.id === 'dir-packages/other/src')).toBe(false);
+  });
+
+  it('counts depth from the longest matching grouping root on whole path segments', () => {
+    const tree = ['apps/web/plugins/chart/src/index.ts', 'apps/web-legacy/src/lib/index.ts']
+      .map(path => ({ path, type: 'blob' as const, mode: '', sha: '', url: '' }));
+    const nodes = treeToNodes(tree, 'template', undefined, {
+      groupingRoots: ['apps/web', 'apps/web/plugins/chart'],
+    });
+    expect(nodes.find(n => n.id === `file-${tree[0]!.path}`)?.parent).toBe('dir-apps/web/plugins/chart/src');
+    expect(nodes.find(n => n.id === `file-${tree[1]!.path}`)?.parent).toBe('dir-apps/web-legacy');
+  });
+
+  it('connects every ancestor of a nested-only rooted group without changing outside grouping', () => {
+    const tree = ['packages/app/src/components/Card.tsx', 'tools/deep/file.ts']
+      .map(path => ({ path, type: 'blob' as const, mode: '', sha: '', url: '' }));
+    const nodes = treeToNodes(tree, 'template', undefined, { groupingRoots: ['packages/app'] });
+    const graph = buildGraph(nodes, []);
+    const chain = [
+      'repo-root', 'dir-packages', 'dir-packages/app', 'dir-packages/app/src',
+      'dir-packages/app/src/components', 'file-packages/app/src/components/Card.tsx',
+    ];
+    for (let i = 1; i < chain.length; i++) {
+      expect(nodes.find(node => node.id === chain[i])?.parent).toBe(chain[i - 1]);
+      expect(graph.edges).toContainEqual(expect.objectContaining({
+        from: chain[i - 1], to: chain[i], type: 'contains',
+      }));
+    }
+    expect(nodes.some(node => node.id === 'dir-tools')).toBe(false);
+    expect(nodes.find(node => node.id === 'dir-tools/deep')?.parent).toBe('dir-tools');
+  });
+
+  it.each(['packages/.app', 'packages/...', '.hidden'])(
+    'accepts a dot-prefixed grouping root %s without changing hidden top-level filtering', root => {
+      const path = `${root}/src/components/Card.tsx`;
+      const tree = [{ path, type: 'blob' as const, mode: '', sha: '', url: '' }];
+      const nodes = treeToNodes(tree, 'template', undefined, { groupingRoots: [root] });
+      if (root.startsWith('.')) {
+        expect(nodes.map(node => node.id)).toEqual(['repo-root']);
+      } else {
+        const graph = buildGraph(nodes, []);
+        expect(nodes.find(node => node.id === `file-${path}`)?.parent).toBe(`dir-${root}/src/components`);
+        expect(graph.edges).toContainEqual(expect.objectContaining({
+          from: `dir-${root}/src`, to: `dir-${root}/src/components`, type: 'contains',
+        }));
+      }
+    },
+  );
+
+  it.each(['', '/src', 'src/', 'a//b', './src', '../src', 'a/./b', 'a/../b', 'a\\b'])(
+    'rejects invalid grouping root %j', root => {
+      expect(() => treeToNodes([], 'template', undefined, { groupingRoots: [root] }))
+        .toThrow('groupingRoots entries must be repository-relative directories');
+    },
+  );
+
   it('does not invent targets for stale authored references', () => {
     const data = fixture('packages/template-atlas/');
     const node = parseMarkdownFile('content/page.md', 'Uses `src/App.tsx`.');
