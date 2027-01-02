@@ -78,6 +78,15 @@ jobs:
           name: release
           path: release
 
+      # Build code ran after the first version check and could have changed it.
+      - name: Check that the packed version matches the tag
+        run: |
+          version="$(tar -xzOf release/*.tgz package/package.json | jq -r .version)"
+          if [[ "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+            echo "::error::Tag '$GITHUB_REF_NAME' does not match the packed version '$version'."
+            exit 1
+          fi
+
       # Staging needs npm 11.15 or later, and Node 22 comes with npm 10.
       - run: npm install -g npm@11.21.3
 
